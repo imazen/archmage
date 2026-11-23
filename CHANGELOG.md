@@ -251,6 +251,7 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 - Remove deprecated one-lane wrappers (`f32x1`..`u64x1`), unimplemented comparison traits (`SimdEq`..`SimdGe`), and `SimdTypes` / `WidthDispatch` in a breaking release after deprecation (use `*<ScalarToken>` + `magetypes::scalar` / `magemath`, inherent `v.simd_*(..)`, and `#[attune(_*_t, define(...))]` + `*Backend` generics).
 - Planned magetypes 0.10: reserve short constructor names for matching feature contexts; `_t(token, ...)` provides the explicit-token spelling in 0.9 and remains supported in 0.10 (772ef504).
 - Remove the six no-op `*_midp_precise` aliases (`exp2`/`exp`/`ln`/`log2`/`log10`/`pow` — use `*_midp`, or `magemath` `.admit_subnormals()`); `cbrt_midp_precise` stays because it performs real denormal and range rescaling.
+- Planned magetypes 0.10: switch polyfilled wide float `reduce_add` (`X64V3Token` `f32x16`/`f64x8`, `NeonToken` `f32x16`/`f64x8`, and `Wasm128Token` `f64x4`/`f32x16`/`f64x8`) from per-chunk horizontal reductions plus scalar addition to lane-wise vector folding (`sub_reduce_tree!`, performing one horizontal reduction instead of 2 or 4, matching native AVX-512 and NEON/WASM `f32x8`). Deferred from 0.9.x because changing float association alters rounding near cancellation (e.g. `[1e20, 1.0, ..., -1e20]`) and can overflow opposite-sign extreme pairs across sub-vectors (`[MAX, -MAX, ..., MAX, -MAX]` → `+inf + -inf = NaN`).
 
 ### [0.9.33] - 2026-11-22
 

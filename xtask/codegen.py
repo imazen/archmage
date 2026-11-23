@@ -249,6 +249,136 @@ def neon_fma_dataflow(body):
     return stores, sorted(accesses)
 
 
+def neon_w512_lane_dataflow(body):
+    # Symbolically track straight-line paired loads, NEON lane-wise arithmetic
+    # (fadd/add/and/fmla), and paired stores for W512 polyfills. Preserves
+    # exact operand order (including NaN selection), lane shape, memory
+    # addresses, offsets, and store order.
+    registers = {}
+    stores = []
+    accesses = []
+    for line in body:
+        if line == "ret":
+            continue
+        pair = re.fullmatch(
+            r"(ldp|stp)\s+q(\d+), q(\d+), \[(x\d+)(?:, #(\d+))?\]", line
+        )
+        if pair:
+            op, a, b, base, offset = pair.groups()
+            offset = int(offset or 0)
+            for register, delta in [(a, 0), (b, 16)]:
+                address = (base, offset + delta)
+                accesses.append((op, address))
+                if op == "ldp":
+                    registers[register] = address
+                else:
+                    if register not in registers:
+                        return None
+                    stores.append((address, registers[register]))
+            continue
+        binop = re.fullmatch(
+            r"(fadd|add|and)\s+v(\d+)\.(\w+), v(\d+)\.\3, v(\d+)\.\3", line
+        )
+        if binop:
+            op, dest, shape, left, right = binop.groups()
+            if left not in registers or right not in registers:
+                return None
+            registers[dest] = (op, shape, registers[left], registers[right])
+            continue
+        fma = re.fullmatch(r"fmla\s+v(\d+)\.(\w+), v(\d+)\.\2, v(\d+)\.\2", line)
+        if fma:
+            dest, shape, left, right = fma.groups()
+            if dest not in registers or left not in registers or right not in registers:
+                return None
+            registers[dest] = (
+                "fma",
+                shape,
+                registers[dest],
+                registers[left],
+                registers[right],
+            )
+            continue
+        return None
+    return stores, sorted(accesses)
+
+
+_W512_TYPES = (
+    "f32x16",
+    "f64x8",
+    "i8x64",
+    "u8x64",
+    "i16x32",
+    "u16x32",
+    "i32x16",
+    "u32x16",
+    "i64x8",
+    "u64x8",
+)
+
+
+def wasm_w512_sret_direct_store_equivalent(old, new, name):
+    # Replacing `core::array::from_fn` with explicit 4-element array literals
+    # lets LLVM pass sret offsets 0/16/32/48 directly to the four W128 callees,
+    # shrinking the stack frame by 16 bytes and dropping 30 spill instructions
+    # without changing any SIMD/arithmetic operations or call count.
+    if not any(f"_{ty}_" in name for ty in _W512_TYPES):
+        return False
+    if len(old) - len(new) != 30:
+        return False
+    if old.count("INTERNAL_CALL") != 4 or new.count("INTERNAL_CALL") != 4:
+        return False
+    if transfers(old) != transfers(new):
+        return False
+    old_ops = collections.Counter(map(opcode, old))
+    new_ops = collections.Counter(map(opcode, new))
+    expected_delta = collections.Counter(
+        {
+            "local.get": 14,
+            "local.set": 6,
+            "v128.load": 4,
+            "v128.store": 4,
+            "i32.const": 1,
+            "i32.add": 1,
+        }
+    )
+    if old_ops - new_ops != expected_delta or new_ops - old_ops != collections.Counter():
+        return False
+    # Verify stack frame shrank by 16 bytes and epilogue matches.
+    if len(old) < 8 or len(new) < 8:
+        return False
+    m_old = re.fullmatch(r"i32\.const\t(\d+)", old[1])
+    m_new = re.fullmatch(r"i32\.const\t(\d+)", new[1])
+    if not (m_old and m_new):
+        return False
+    f_old, f_new = int(m_old.group(1)), int(m_new.group(1))
+    if f_old - f_new != 16:
+        return False
+    if old[0] != "global.get\t__stack_pointer" or new[0] != "global.get\t__stack_pointer":
+        return False
+    if old[2] != "i32.sub" or new[2] != "i32.sub":
+        return False
+    if new[-3:] != [f"i32.const\t{f_new}", "i32.add", "global.set\t__stack_pointer"]:
+        return False
+    if old[-3:] != [f"i32.const\t{f_old}", "i32.add", "global.set\t__stack_pointer"]:
+        return False
+    # Every instruction outside stack/spill plumbing must stay identical in order.
+    plumbing = {
+        "local.get",
+        "local.set",
+        "local.tee",
+        "v128.load",
+        "v128.store",
+        "i32.const",
+        "i32.add",
+        "i32.sub",
+        "global.get",
+        "global.set",
+    }
+    core_old = [line for line in old if opcode(line) not in plumbing]
+    core_new = [line for line in new if opcode(line) not in plumbing]
+    return core_old == core_new
+
+
 def partition_dataflow(body, target):
     """Interpret only the straight-line integer subset used by as_chunks.
 
@@ -805,6 +935,73 @@ def self_test():
         assert canonical != neon_widen_mul_operands(
             [line.replace(old, new) for line in mul]
         )
+    fadd_old = [
+        "ldp\tq0, q3, [x1]",
+        "ldp\tq1, q2, [x0]",
+        "ldp\tq4, q6, [x1, #32]",
+        "fadd\tv0.4s, v1.4s, v0.4s",
+        "ldp\tq1, q5, [x0, #32]",
+        "fadd\tv2.4s, v2.4s, v3.4s",
+        "fadd\tv1.4s, v1.4s, v4.4s",
+        "fadd\tv3.4s, v5.4s, v6.4s",
+        "stp\tq0, q2, [x8]",
+        "stp\tq1, q3, [x8, #32]",
+        "ret",
+    ]
+    fadd_new = [
+        "ldp\tq0, q3, [x1]",
+        "ldp\tq1, q2, [x0]",
+        "fadd\tv0.4s, v1.4s, v0.4s",
+        "ldp\tq1, q5, [x0, #32]",
+        "fadd\tv2.4s, v2.4s, v3.4s",
+        "ldp\tq4, q3, [x1, #32]",
+        "fadd\tv1.4s, v1.4s, v4.4s",
+        "fadd\tv3.4s, v5.4s, v3.4s",
+        "stp\tq0, q2, [x8]",
+        "stp\tq1, q3, [x8, #32]",
+        "ret",
+    ]
+    assert neon_w512_lane_dataflow(fadd_old) is not None
+    assert neon_w512_lane_dataflow(fadd_old) == neon_w512_lane_dataflow(fadd_new)
+    assert neon_w512_lane_dataflow(fadd_old) != neon_w512_lane_dataflow(
+        [
+            line.replace("fadd\tv0.4s, v1.4s, v0.4s", "fadd\tv0.4s, v0.4s, v1.4s")
+            for line in fadd_new
+        ]
+    )
+    assert (
+        neon_w512_lane_dataflow(
+            [line.replace("fadd", "fsub") for line in fadd_new]
+        )
+        is None
+    )
+    wasm_old = (
+        ["global.get\t__stack_pointer", "i32.const\t32", "i32.sub", "local.tee\t2", "global.set\t__stack_pointer"]
+        + ["local.get\t1"] * 14
+        + ["local.set\t3"] * 6
+        + ["v128.load\t0"] * 4
+        + ["v128.store\t0"] * 4
+        + ["i32.const\t16", "i32.add"]
+        + ["INTERNAL_CALL", "f32x4.sqrt"] * 4
+        + ["i32.const\t32", "i32.add", "global.set\t__stack_pointer"]
+    )
+    wasm_new = (
+        ["global.get\t__stack_pointer", "i32.const\t16", "i32.sub", "local.tee\t2", "global.set\t__stack_pointer"]
+        + ["INTERNAL_CALL", "f32x4.sqrt"] * 4
+        + ["i32.const\t16", "i32.add", "global.set\t__stack_pointer"]
+    )
+    assert wasm_w512_sret_direct_store_equivalent(wasm_old, wasm_new, "wasm_f32x16_sqrt_plain")
+    assert not wasm_w512_sret_direct_store_equivalent(wasm_old, wasm_new, "wasm_f32x4_sqrt_plain")
+    assert not wasm_w512_sret_direct_store_equivalent(
+        wasm_old,
+        [line.replace("f32x4.sqrt", "f32x4.abs", 1) if i == 6 else line for i, line in enumerate(wasm_new)],
+        "wasm_f32x16_sqrt_plain",
+    )
+    assert not wasm_w512_sret_direct_store_equivalent(
+        wasm_old,
+        [line.replace("i32.const\t16", "i32.const\t32") for line in wasm_new],
+        "wasm_f32x16_sqrt_plain",
+    )
     print("codegen adversarial self-tests passed")
 
 
@@ -2128,6 +2325,24 @@ def compare(root, expected):
                     and before_ops - after_ops == {"movq": 1}
                 ), (target, n, old, new)
                 kind = "equal symbolic partition results and instruction/memory counts"
+            elif target.startswith("aarch64") and any(
+                n.removesuffix("_plain") == f"neon_{ty}_{op}"
+                for ty in _W512_TYPES
+                for op in ("add", "bitand", "fma", "fma_portable")
+            ):
+                assert len(old) == len(new)
+                assert collections.Counter(map(opcode, old)) == collections.Counter(
+                    map(opcode, new)
+                )
+                assert transfers(old) == transfers(new) == []
+                assert neon_w512_lane_dataflow(old) is not None and neon_w512_lane_dataflow(
+                    old
+                ) == neon_w512_lane_dataflow(new), (target, n, old, new)
+                kind = "identical NEON W512 lane dataflow, memory offsets, and instruction counts; load scheduling only"
+            elif target.startswith("wasm") and wasm_w512_sret_direct_store_equivalent(
+                old, new, n
+            ):
+                kind = "WASM W512 sret direct store (16B smaller frame, 30 fewer spill instructions, identical SIMD ops)"
             elif len(new) <= len(old) and direct_storage_copy(new, target, n):
                 assert "INTERNAL_CALL" in old or "TAIL_CALL" in old
                 kind = "exact byte copy; eliminates feature calls without increasing instructions"
