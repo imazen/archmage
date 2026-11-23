@@ -225,9 +225,7 @@ pub(crate) fn validate_summon(reg: &registry::Registry) -> Result<()> {
 ///
 /// **These are budgets, not floors.** Exceeding one is not automatically
 /// wrong; it means the growth has to be a deliberate, reviewed edit to the
-/// number below rather than something that lands unnoticed. Note the
-/// asymmetry with `REQUIRED_FILE_FLOORS` in `soundness.rs`, which guards
-/// against generated code *disappearing*; this guards against it *accreting*.
+/// number below rather than something that lands unnoticed.
 ///
 /// Only files the target actually compiles are counted: `impls/mod.rs`
 /// cfg-gates `arm_neon` and `wasm128` away on x86, so a NEON-only change
