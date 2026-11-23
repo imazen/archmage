@@ -176,7 +176,7 @@ Prior to 0.9.16, the scalar backend's `round()` used ties-away-from-zero (`f32::
 
 ## Summary of Intentional Cross-Backend Differences
 
-API surface parity across x86, ARM, and WASM generic types is enforced by `cargo xtask parity` (0 surface differences). The remaining runtime differences are explicit in method contracts:
+API surface parity across x86, ARM, and WASM generic types is enforced at compile time by the shared backend traits (`magetypes/src/simd/backends/`). The remaining runtime differences are explicit in method contracts:
 
 | Method | Contract across backends | Exact / portable alternative |
 |--------|--------------------------|------------------------------|

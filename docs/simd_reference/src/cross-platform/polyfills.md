@@ -102,13 +102,6 @@ The 2× overhead for width polyfills is the theoretical maximum. In practice, th
 
 ## Parity Verification
 
-All polyfills are verified by `cargo xtask parity`:
+All polyfills implement the same backend traits (`magetypes/src/simd/backends/`) as native implementations, so cross-architecture API surface parity across x86, ARM, and WASM is enforced at compile time by Rust's type checker and tracked by `just api-doc-check`.
 
-```bash
-# Check that all types have the same API across x86/ARM/WASM
-just parity
-```
-
-Current status: **0 parity issues**. All W128 types have identical APIs across x86, ARM, and WASM.
-
-Additionally, `magetypes/tests/polyfill_parity.rs` compares polyfill results against native implementations on x86 to verify numerical correctness.
+Additionally, `magetypes/tests/cross_arch_parity.rs` and `magetypes/tests/scalar_parity.rs` verify numerical parity across backends.
