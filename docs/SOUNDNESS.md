@@ -176,9 +176,9 @@ backend needs no context, for the module-validation reason above.
 | `src/tokens/generated/{x86,arm,wasm}.rs` `from_context()` call sites | 90 (58 x86 + 29 arm + 3 wasm) | summon/detect just verified the features, the features are compile-time guaranteed, or the source token's feature set is a registry-verified superset (extraction methods) | per-block `// SAFETY:` comments, generator-emitted, checker-enforced |
 | `src/tokens/mod.rs` (`ScalarToken` constructors) | 0 | `ScalarToken` proves the empty feature set, so `from_context()` and its deprecated alias are ungated safe `const fn`s | doc sections |
 | `src/tokens/generated/{x86,arm,wasm}_stubs.rs` forge definitions | 17 total (9 x86 + 6 arm + 2 wasm); 8–15 visible per target | foreign-architecture constructors: `unsafe fn` with an *unsatisfiable* `# Safety` contract — they exist so cross-architecture code compiles, not to be called | doc sections; `tests/soundness/from_context_wrong_arch.rs` |
-| `magetypes/src/simd/impls/{x86_v3,x86_v4,arm_neon,wasm128}.rs` | **0** (was ~1,960) | per-method `#[arcane(_self = Token)]` turns each x86 and NEON body into a `#[target_feature]` region, and WASM SIMD intrinsics are safe to call from any context, so the 5,395 value intrinsics in these files need no `unsafe` at all; `x86_v3.rs`'s SSE2-only operations (`sse2_baseline!`) run in `#[arcane]` regions for `X64V1Token`, so they inline into callers without AVX | the crate-wide `deny(unsafe_code)`; every intrinsic re-verified against the registry per run |
+| `magetypes/src/simd/impls/{x86_v3,x86_v4,arm_neon,wasm128}.rs` | **0** (was ~1,960) | per-method `#[arcane(_self = Token)]` turns each x86 and NEON body into a `#[target_feature]` region, and WASM SIMD intrinsics are safe to call from any context, so the 5,395 value intrinsics in these files need no `unsafe` at all; `x86_v3.rs`'s SSE2-only operations (`sse2_baseline!`) run in `#[arcane]` regions for `X64V1Token`, so they inline into callers without AVX | crate-wide `#![deny(unsafe_code)]`; `rustc 1.85+` enforces value-intrinsic `#[target_feature]` gates across compiled CI targets (`x86_64`, `aarch64`, `wasm32`), while structural rules check active and inactive source for disallowed `unsafe` / gather-scatter / `from_context()` |
 | `magetypes/src/simd_storage.rs`, the only magetypes module allowed `unsafe` | **14 blocks** (was 225 across magetypes), plus the `Pod` and `TokenStorage` traits and impls and the `Upcast` declaration (deprecated in 0.9.30, never implemented) | size/align-guarded layout casts over `Pod` (all-bit-patterns-valid) storage; the four token-taking helpers additionally require a token value and const-assert the token is a 1-ZST; `TokenStorage` is implemented only through `impl_token_storage!`, whose expansion checks that each wrapper is exactly `(T::Repr, T)` with `T::Repr` at offset 0 and no extra size; the six AVX-512 gather/scatter helpers (`simd_storage::gather`, `X64V4Token` only) bound every accessed lane's offset to `0..len` of the borrow: wrapping gathers mask with `N - 1` (`N` a power of two no larger than 2^31, const-asserted), and slice gathers and scatters enable only lanes whose unsigned index is below `min(len, 2^31)` | per-block `// SAFETY:` comments, checker-enforced; `#![deny(unsafe_code)]` at the crate root with `#[allow(unsafe_code)]` only on this module; structural rules reject the `unsafe` keyword and any other `allow(unsafe_code)` elsewhere in magetypes (including code cfg'd out for the host), and gather/scatter intrinsics outside this file; every `Pod` registration declares a field-byte total; hostile-index gather/scatter tests in `magetypes/tests/gather_scatter_v4.rs`; the `gather` module quotes the Intel Intrinsics Guide entry (description and Operation pseudocode) for each intrinsic it uses, and each gather/scatter `SAFETY` comment cites the Operation it relies on |
-| `archmage-macros` emitted proof wrappers (`#[attune(wrap)]`, `_tier_t`, `#[arcane]`, etc.) | 1 `unsafe` block per wrapper | the token parameter (tier-tag const-asserted, or macro-synthesized in generated families) proves the sibling's `#[target_feature]` set | justified in macro source; expansion snapshots under `tests/attune_expansion/` and `tests/expand/` are re-verified by the intrinsic scanner (comments cannot survive tokenization, so snapshots carry no SAFETY text) |
+| `archmage-macros` emitted proof wrappers (`#[attune(wrap)]`, `_tier_t`, `#[arcane]`, etc.) | 1 `unsafe` block per wrapper | the token parameter (tier-tag const-asserted, or macro-synthesized in generated families) proves the sibling's `#[target_feature]` set | justified in macro source; committed expansion snapshots under `tests/attune_expansion/` and `tests/expand/` are checked by the structural soundness verifier (plus AST guards for `from_context()` and the six `simd_storage::gather` operations; comments cannot survive tokenization, so snapshots carry no SAFETY text) |
 
 Notable absences, enforced by structural rules: no `MaybeUninit`, no
 `mem::zeroed`, no forged tokens (`forge_token_dangerously`), no `from_context()`
@@ -232,10 +232,9 @@ Run everything with `just ci`. Individually:
 
 | Command | What it proves |
 |---|---|
-| `just soundness` (= `cargo xtask soundness`, also inside `generate`/`validate`/`ci`) | The structure-aware scanner (`xtask/src/soundness.rs`): every intrinsic call in `src/`, `magetypes/src/`, and `tests/expand/*.expanded.rs` sits inside a gating context whose feature set (from `token-registry.toml`) covers the intrinsic's requirements (from `docs/intrinsics/complete_intrinsics.csv`: 16,371 intrinsics extracted from the Rust 1.98.0 stdarch sources). Also enforces the structural rules and SAFETY-comment discipline above. **Vacuous-pass guards:** global floor (4,000 verified calls; 4,478 measured at introduction) plus per-file floors — if the scanner stops seeing the backends, it fails rather than passing empty. |
-| `cargo test -p xtask` (CI step 6) | The verifiers themselves: unit tests plant every violation class (feature mismatch, ungated intrinsic, trait-default-body intrinsic, unknown intrinsic, structural-rule breaches, missing SAFETY comments) and assert the scanner fires; plus a full-repo scan meeting the floors. |
+| `just soundness` (= `cargo xtask soundness`, also inside `generate`/`validate`/`ci`) | Structural and unsafe-surface soundness verifier (`xtask/src/soundness.rs` + `raw_context.rs`): enforces that `#![deny(unsafe_code)]` stays on `magetypes`, every `unsafe` / bare `transmute` / gather-scatter / `unsafe impl Pod` stays confined to `simd_storage.rs`, every `unsafe` AVX-512 gather/scatter intrinsic in `simd_storage.rs` is AST-verified inside an `#[arcane]`/`#[attune(wrap)]` `X64V4Token` function, `from_context()` requires a safe matching `#[target_feature]`/`#[attune]`/`#[rite]` context, backend traits require a `self` receiver, no hidden CPU detection or token forging exists, and every `unsafe {` block carries a `// SAFETY:` comment. Value-intrinsic target-feature gating is enforced directly by `rustc 1.85+` via `#![deny(unsafe_code)]` + `#[arcane]`/`#[attune]` across all CI targets (`x86_64`, `aarch64`, `wasm32`). |
+| `cargo test -p xtask` (CI step 6) | The verifiers themselves: unit tests plant every violation class (structural-rule breaches, wrong-token or unannotated `simd_storage.rs` gather/scatter, invalid `from_context`, missing SAFETY comments, non-`self` backend methods) and assert the verifier fires, plus a full-repo verification pass. |
 | `just validate-tokens` | Every token's `summon()` checks exactly the features the registry declares (parses the generated detection code). |
-| `just parity` | API parity across x86/ARM/WASM backends (0 issues). |
 | `just miri` | UB detection over magetypes under Miri (layout casts, transmutes, pointer ops — the obligations the intrinsic scanner does *not* prove). It skips three expensive tests whose `unsafe` coverage it keeps elsewhere: `int_widen_narrow::scalar_backend`, whose exhaustive loops reach the bitcast path that the retained `scalar_w512_bitcast_values` test covers; the `fused_arithmetic` binary, which is safe code only; and `cbrt_range::cbrt_midp_precise_covers_the_whole_range`, about 33,000 cbrt calls per function that run only safe code on the scalar backend Miri uses. `MIRI_SKIPPED_TESTS` in `xtask/src/main.rs` lists the reasons; native, SDE and cross-arch runs still execute all three. |
 | `just audit` | A report, not a check: counts `CRITICAL`/`FRAGILE`/`SAFETY` markers, `unsafe` blocks without a nearby `// SAFETY:` comment, and every `forge_token_dangerously`/`from_context` call. It never fails; `just soundness` enforces. See `docs/SAFETY-CRITICAL.md`. |
 | `cargo test` (all platforms in CI) | Exercise tests: every token's claimed features drive real intrinsics on x86-64, ARM64 (cross/QEMU), WASM (wasmtime), Windows ARM64, macOS — see `tests/*_intrinsics*.rs`, `tests/feature_consistency.rs`. |
@@ -249,8 +248,10 @@ Run everything with `just ci`. Individually:
   the scanner) is generated from or checked against it. Auditing a token
   change = auditing the registry diff.
 - **`complete_intrinsics.csv`** is extracted from rust stdarch sources
-  (`just intrinsics-refresh`); intrinsic-shaped names missing from it are
-  hard errors, so staleness surfaces instead of hiding.
+  (`just intrinsics-refresh`) for reference docs and the Intrinsics Browser
+  (`cargo xtask intrinsics-browser`); routine soundness verification does not
+  depend on it because `rustc` checks safe value intrinsics directly against
+  stdarch's own `#[target_feature]` attributes.
 - **Platform detection truths**: x86-64 via std_detect (CPUID, plus the
   XCR0 check that the OS saves AVX and AVX-512 state); without the `std`
   feature, x86 counts only compile-time features. aarch64 via std_detect
@@ -259,11 +260,10 @@ Run everything with `just ci`. Individually:
   simulators — device iOS/tvOS/watchOS/visionOS use genuine runtime
   detection and otherwise fail closed). WASM is compile-time-only by
   design: a validated module implies the features.
-- **The scanner is textual, not an AST.** Comments are stripped; braces are
-  matched; generated code is formatting-stable. The floors plus the
-  scanner's own unit tests are the defense against it silently rotting —
-  which is exactly how the previous (registry-file-mapping) checker died:
-  it passed for weeks while verifying zero calls.
+- **AST + textual checks:** `from_context()` and `simd_storage.rs` gather/scatter
+  guards parse full Rust ASTs with `syn`; structural rules scan comment-stripped
+  source so even `#[cfg]`'d-out architectures are checked on every host. Unit
+  tests plant violations for every rule class and assert the verifier fires.
 
 ## Auditing a change by hand
 
@@ -279,8 +279,12 @@ Run everything with `just ci`. Individually:
    justified by an ABI/target guarantee, narrowed with `cfg` to exactly the
    targets where it holds (see the Apple incident below).
 3. **Backend impls or their generators changed?** `just generate` must
-   leave a clean worktree; `just soundness` re-verifies every intrinsic.
-   If a new impls file appears, add it to `REQUIRED_FILE_FLOORS`.
+   leave a clean worktree; `just soundness` enforces the structural unsafe,
+   `from_context()`, and `simd_storage::gather` AST rules (including inactive
+   `#[cfg]` source), while `rustc` verifies compiled value-intrinsic
+   `#[target_feature]` gates across the CI target matrix (`x86_64`, `aarch64`,
+   `wasm32`). Note that retiring the CSV regex pass drops extra inspection of
+   feature requirements inside bodies outside the compile matrix.
 4. **New `unsafe` anywhere else?** In magetypes it can only go in
    `simd_storage.rs`: the compiler and the checker reject it everywhere else.
    Everywhere, the checker demands a `// SAFETY:` comment; the comment must
@@ -290,8 +294,9 @@ Run everything with `just ci`. Individually:
 5. **Macros changed?** Regenerate expansion snapshots (`cargo xtask
    gen-expand`), then read the `.expanded.rs` diff — the sibling must stay
    a *safe* `fn` with `#[target_feature]`, the wrapper's `unsafe` call must
-   remain justified by a token parameter or tier-tag assertion, and the
-   scanner re-checks any intrinsics in the snapshots.
+   remain justified by a token parameter or tier-tag assertion, and `just
+   soundness` walks the snapshots under the structural and `from_context()`
+   rules (while `rustc` checks expanded value intrinsics in compiled targets).
 6. **Run `just ci` before push.** It chains all of the above.
 
 ## Incident log (why the guards exist)
