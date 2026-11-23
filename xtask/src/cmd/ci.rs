@@ -5,7 +5,6 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::cmd::miri::miri_toolchain;
-use crate::cmd::parity::check_api_parity;
 use crate::cmd::validate::validate_after_soundness;
 use crate::{registry, soundness};
 
@@ -18,19 +17,18 @@ use crate::{registry, soundness};
 /// Checks:
 /// 1. Regenerate all code
 /// 2. Verify clean worktree (no uncommitted changes from generation)
-/// 3. Validate magetypes safety
-/// 4. Validate summon() feature checks
-/// 5. Check API parity (strict - fails on any issues)
-/// 6. Intrinsic soundness verification
-/// 7. Run clippy (with avx512)
-/// 8. Run clippy (default features)
-/// 9. Run tests
-/// 10. Check formatting
-/// 11. Build documentation (catches broken doc links, -Dwarnings)
-/// 12. Miri (UB detection)
-/// 13. ARM64 cross-compilation + tests (requires cross + Docker)
-/// 14. WASM cross-compilation + tests (requires wasmtime)
-/// 15. ARM64 clippy
+/// 3. Intrinsic soundness verification
+/// 4. Validate magetypes safety, summon() feature checks, delegation, budgets, licenses
+/// 5. Run verifier self-tests (`cargo test -p xtask`)
+/// 6. Run clippy (with avx512)
+/// 7. Run clippy (default features + macro consumer crates)
+/// 8. Run tests (including no_std)
+/// 9. Check formatting
+/// 10. Build documentation (catches broken doc links, -Dwarnings)
+/// 11. Miri (UB detection)
+/// 12. ARM64 cross-compilation + tests (requires cross + Docker)
+/// 13. WASM cross-compilation + tests (requires wasmtime)
+/// 14. ARM64 clippy
 pub(crate) fn run_ci() -> Result<()> {
     println!("╔══════════════════════════════════════════════════════════════════╗");
     println!("║                    ARCHMAGE CI CHECK                             ║");
@@ -88,11 +86,6 @@ pub(crate) fn run_ci() -> Result<()> {
     timer.begin("Step 4/19: Validating tokens, delegation, budgets, licenses");
     validate_after_soundness(&reg)?;
     println!("└─ Validation passed ───────────────────────────────────────────────┘\n");
-
-    // Step 5: Parity check (strict mode - fails on any issues)
-    timer.begin("Step 5/19: Checking API parity (strict)");
-    check_api_parity(true)?;
-    println!("└─ Parity check passed ──────────────────────────────────────────────┘\n");
 
     // Step 6: xtask self-tests — the soundness scanner's own regression
     // tests (planted violations must fail, gated code must pass) plus the

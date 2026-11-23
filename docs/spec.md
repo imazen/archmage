@@ -359,4 +359,4 @@ Loading the registry checks it: no duplicate names or aliases, every referenced 
 
 `just check-generated` regenerates everything and fails if the tree changed, which catches drift between the registry and the generated code.
 
-`cargo xtask parity` checks API surface parity across x86/ARM/WASM (currently 0 issues).
+Cross-architecture API surface parity across x86/ARM/WASM is enforced at compile time by the generic backend traits in `magetypes/src/simd/backends/` and verified by `just api-doc-check`.
