@@ -702,8 +702,11 @@ fn generate_neon_float_impl(ty: SimdType) -> String {
         }}{internal_impl}
     "#,
         reduce_add = reduce_pairwise(&format!("vpaddq_{ns}")),
-        reduce_min = if is_f32 { String::from("vminnmvq_f32(a)") } else { reduce_pairwise(&format!("vpminq_{ns}")) },
-        reduce_max = if is_f32 { String::from("vmaxnmvq_f32(a)") } else { reduce_pairwise(&format!("vpmaxq_{ns}")) },
+        // ARMv8 FMINNM/FMAXNM (`vminnmvq_f32`/`vpminnmq_f64` and `vmaxnmvq_f32`/`vpmaxnmq_f64`):
+        // prefer the numeric lane when paired with a quiet NaN (`qNaN`), while a
+        // signaling NaN (`sNaN`) quiets and propagates.
+        reduce_min = if is_f32 { String::from("vminnmvq_f32(a)") } else { reduce_pairwise(&format!("vpminnmq_{ns}")) },
+        reduce_max = if is_f32 { String::from("vmaxnmvq_f32(a)") } else { reduce_pairwise(&format!("vpmaxnmq_{ns}")) },
     }
 }
 
