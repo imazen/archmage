@@ -3,8 +3,10 @@
 //! Polyfilled wide float sums preserve 0.9.x per-chunk evaluation order so
 //! opposite-sign extreme pairs across sub-vectors do not introduce new overflow
 //! (`[MAX, -MAX, ..., MAX, -MAX] -> +inf + -inf = NaN`) or cancellation drift.
-//! Polyfilled float extrema prefer numbers over quiet NaNs and preserve IEEE
-//! signed-zero selection (`-0.0` for min, `+0.0` for max) on NEON and WASM.
+//! Polyfilled float extrema prefer numbers over quiet NaNs (`qNaN`) and preserve
+//! IEEE signed-zero selection (`-0.0` for min, `+0.0` for max) across NEON
+//! (`f32`/`f64`) and WASM (`f32`/`f64`). On NEON, signaling NaNs (`sNaN`) quiet
+//! and propagate per ARMv8 `FMINNM`/`FMAXNM` semantics.
 
 /// V3 `f32x16`/`f64x8::reduce_add` reduce each 256-bit half horizontally before
 /// adding the two partial sums, preserving 0.9.x overflow and cancellation behavior.
@@ -103,6 +105,63 @@ fn neon_f32x8_reduce_extrema_number_preferring() {
     let zeros = f32x8::from_array_t(token, [-0.0, 0.0, -0.0, 0.0, 0.0, -0.0, 0.0, -0.0]);
     assert_eq!(zeros.reduce_min().to_bits(), (-0.0_f32).to_bits());
     assert_eq!(zeros.reduce_max().to_bits(), 0.0_f32.to_bits());
+}
+
+/// NEON `f64x2`/`f64x4`/`f64x8` `reduce_min`/`reduce_max` use
+/// `vminnmq_f64`/`vmaxnmq_f64` + `vpminnmq_f64`/`vpmaxnmq_f64` across every width.
+/// Per ARMv8 `FMINNM`/`FMAXNM`, a single **quiet** NaN (`qNaN`) paired with a
+/// number drops the NaN and returns the numeric lane, while a **signaling** NaN
+/// (`sNaN`) quiets and propagates.
+#[cfg(target_arch = "aarch64")]
+#[test]
+fn neon_f64_reduce_extrema_number_preferring_all_widths() {
+    use archmage::SimdToken;
+    use magetypes::simd::generic::{f64x2, f64x4};
+
+    let token = archmage::NeonToken::summon().expect("AArch64 NEON");
+
+    for pair in [[f64::NAN, 5.0], [5.0, f64::NAN]] {
+        let v = f64x2::from_array_t(token, pair);
+        assert_eq!(v.reduce_min().to_bits(), 5.0_f64.to_bits());
+        assert_eq!(v.reduce_max().to_bits(), 5.0_f64.to_bits());
+    }
+    // Signaling NaN contract (ARMv8 FMINNM/FMAXNM): sNaN quiets and propagates.
+    let snan = f64::from_bits(0x7ff0_0000_0000_0001);
+    let expected_qnan_bits = 0x7ff8_0000_0000_0001_u64;
+    for pair in [[snan, 5.0], [5.0, snan]] {
+        let v = f64x2::from_array_t(token, pair);
+        assert_eq!(v.reduce_min().to_bits(), expected_qnan_bits);
+        assert_eq!(v.reduce_max().to_bits(), expected_qnan_bits);
+    }
+    let all_nan_2 = f64x2::from_array_t(token, [f64::NAN, f64::NAN]);
+    assert!(all_nan_2.reduce_min().is_nan());
+    assert!(all_nan_2.reduce_max().is_nan());
+    let z2 = f64x2::from_array_t(token, [0.0, -0.0]);
+    assert_eq!(z2.reduce_min().to_bits(), (-0.0_f64).to_bits());
+    assert_eq!(z2.reduce_max().to_bits(), 0.0_f64.to_bits());
+
+    // Quiet NaN opposite a finite lane AND quiet NaN in lane 0 of both halves.
+    let v4_a = f64x4::from_array_t(token, [f64::NAN, 5.0, -7.0, 6.0]);
+    assert_eq!(v4_a.reduce_min().to_bits(), (-7.0_f64).to_bits());
+    let v4_b = f64x4::from_array_t(token, [f64::NAN, -5.0, 7.0, -6.0]);
+    assert_eq!(v4_b.reduce_max().to_bits(), 7.0_f64.to_bits());
+    let v4_both_halves_nan = f64x4::from_array_t(token, [f64::NAN, 5.0, f64::NAN, 6.0]);
+    assert_eq!(v4_both_halves_nan.reduce_min().to_bits(), 5.0_f64.to_bits());
+    assert_eq!(v4_both_halves_nan.reduce_max().to_bits(), 6.0_f64.to_bits());
+    let z4 = f64x4::from_array_t(token, [0.0, 0.0, -0.0, 0.0]);
+    assert_eq!(z4.reduce_min().to_bits(), (-0.0_f64).to_bits());
+    assert_eq!(z4.reduce_max().to_bits(), 0.0_f64.to_bits());
+
+    #[cfg(feature = "w512")]
+    {
+        use magetypes::simd::generic::f64x8;
+        let v8 = f64x8::from_array_t(
+            token,
+            [f64::NAN, 5.0, f64::NAN, -3.0, f64::NAN, 9.0, f64::NAN, 2.0],
+        );
+        assert_eq!(v8.reduce_min().to_bits(), (-3.0_f64).to_bits());
+        assert_eq!(v8.reduce_max().to_bits(), 9.0_f64.to_bits());
+    }
 }
 
 /// WASM `f64x4` and W512 `f32x16`/`f64x8` `reduce_add` preserve 0.9.x scalar
@@ -218,6 +277,40 @@ fn wasm_wide_reduce_extrema_signed_zero_and_nan() {
             assert_eq!(v.reduce_min().to_bits(), (-0.0_f32).to_bits());
             assert_eq!(v.reduce_max().to_bits(), 0.0_f32.to_bits());
         }
+    }
+}
+
+/// WASM `f64x2`/`f64x4`/`f64x8` `reduce_min`/`reduce_max` prefer numbers over
+/// NaN across every width, matching NEON and `ScalarToken`.
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[test]
+fn wasm_f64_reduce_extrema_number_preferring_all_widths() {
+    use archmage::SimdToken;
+    use magetypes::simd::generic::{f64x2, f64x4};
+
+    let token = archmage::Wasm128Token::summon().expect("WASM SIMD128");
+    for pair in [[f64::NAN, 5.0], [5.0, f64::NAN]] {
+        let v = f64x2::from_array_t(token, pair);
+        assert_eq!(v.reduce_min().to_bits(), 5.0_f64.to_bits());
+        assert_eq!(v.reduce_max().to_bits(), 5.0_f64.to_bits());
+    }
+    let v4_a = f64x4::from_array_t(token, [f64::NAN, 5.0, -7.0, 6.0]);
+    assert_eq!(v4_a.reduce_min().to_bits(), (-7.0_f64).to_bits());
+    let v4_b = f64x4::from_array_t(token, [f64::NAN, -5.0, 7.0, -6.0]);
+    assert_eq!(v4_b.reduce_max().to_bits(), 7.0_f64.to_bits());
+    let v4_both_halves_nan = f64x4::from_array_t(token, [f64::NAN, 5.0, f64::NAN, 6.0]);
+    assert_eq!(v4_both_halves_nan.reduce_min().to_bits(), 5.0_f64.to_bits());
+    assert_eq!(v4_both_halves_nan.reduce_max().to_bits(), 6.0_f64.to_bits());
+
+    #[cfg(feature = "w512")]
+    {
+        use magetypes::simd::generic::f64x8;
+        let v8 = f64x8::from_array_t(
+            token,
+            [f64::NAN, 5.0, f64::NAN, -3.0, f64::NAN, 9.0, f64::NAN, 2.0],
+        );
+        assert_eq!(v8.reduce_min().to_bits(), (-3.0_f64).to_bits());
+        assert_eq!(v8.reduce_max().to_bits(), 9.0_f64.to_bits());
     }
 }
 
