@@ -367,7 +367,6 @@ pub fn for_each_token_permutation(
         permutations_run,
     }
 }
-
 #[cfg(all(test, panic = "unwind"))]
 mod tests {
     use super::*;
@@ -382,5 +381,43 @@ mod tests {
         let report = for_each_token_permutation(CompileTimePolicy::Warn, |_| calls += 1);
         assert!(calls > 0);
         assert_eq!(report.permutations_run, calls);
+    }
+
+    #[test]
+    fn permutation_callback_panic_restores_available_tokens() {
+        let _lock = lock_token_testing();
+        let slots = build_token_slots();
+        let availability = || {
+            slots
+                .iter()
+                .map(|slot| (slot.check_available)())
+                .collect::<Vec<_>>()
+        };
+        let before = availability();
+        let has_disableable_tokens = slots
+            .iter()
+            .zip(&before)
+            .any(|(slot, &available)| available && (slot.compiled_with)() != Some(true));
+        let result = std::panic::catch_unwind(|| {
+            for_each_token_permutation(CompileTimePolicy::Warn, |perm| {
+                if !perm.disabled.is_empty() || !has_disableable_tokens {
+                    for slot in &slots {
+                        if perm.disabled.contains(&slot.name) {
+                            assert!(
+                                !(slot.check_available)(),
+                                "{} was never disabled",
+                                slot.name
+                            );
+                        }
+                    }
+                    panic!("callback failed");
+                }
+            })
+        });
+        assert_eq!(
+            result.unwrap_err().downcast_ref::<&str>().copied(),
+            Some("callback failed")
+        );
+        assert_eq!(availability(), before);
     }
 }
