@@ -2881,15 +2881,15 @@ fn process_chunk(chunk: &mut [f32; 4]) {
 | `vzip_u16` | Zip vectors | vzip | — |
 | `vzip_u32` | Zip vectors | vtrn | — |
 | `vzip_u8` | Zip vectors | vzip | — |
-| `vzipq_f32` | Zip vectors | vorr | — |
-| `vzipq_p16` | Zip vectors | vorr | — |
-| `vzipq_p8` | Zip vectors | vorr | — |
-| `vzipq_s16` | Zip vectors | vorr | — |
-| `vzipq_s32` | Zip vectors | vorr | — |
-| `vzipq_s8` | Zip vectors | vorr | — |
-| `vzipq_u16` | Zip vectors | vorr | — |
-| `vzipq_u32` | Zip vectors | vorr | — |
-| `vzipq_u8` | Zip vectors | vorr | — |
+| `vzipq_f32` | Zip vectors | vzip | — |
+| `vzipq_p16` | Zip vectors | vzip | — |
+| `vzipq_p8` | Zip vectors | vzip | — |
+| `vzipq_s16` | Zip vectors | vzip | — |
+| `vzipq_s32` | Zip vectors | vzip | — |
+| `vzipq_s8` | Zip vectors | vzip | — |
+| `vzipq_u16` | Zip vectors | vzip | — |
+| `vzipq_u32` | Zip vectors | vzip | — |
+| `vzipq_u8` | Zip vectors | vzip | — |
 
 ### Stable, Unsafe (522 intrinsics) — use import_intrinsics for safe versions
 

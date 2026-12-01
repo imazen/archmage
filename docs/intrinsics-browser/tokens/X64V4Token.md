@@ -3,7 +3,7 @@
 Proof that AVX-512 (F + CD + VL + DQ + BW) is available.
 
 **Architecture:** x86_64 | **Features:** sse, sse2, sse3, ssse3, sse4.1, sse4.2, popcnt, cmpxchg16b, avx, avx2, fma, bmi1, bmi2, f16c, lzcnt, movbe, pclmulqdq, aes, avx512f, avx512bw, avx512cd, avx512dq, avx512vl
-**Total intrinsics:** 3902 (3560 safe, 342 unsafe, 3902 stable, 0 unstable/unknown)
+**Total intrinsics:** 3908 (3566 safe, 342 unsafe, 3902 stable, 6 unstable/unknown)
 
 ## Usage
 
@@ -4044,5 +4044,16 @@ fn process_chunk(chunk: &mut [f32; 16]) {
 | `_store_mask32` | Store 32-bit mask from a into memory | — |
 | `_store_mask64` | Store 64-bit mask from a into memory | — |
 | `_store_mask8` | Store 8-bit mask to memory | — |
+
+### Unstable/Nightly (6 intrinsics)
+
+| Name | Description | Instruction |
+|------|-------------|-------------|
+| `_mm256_cvtepu32_ps` | Convert packed unsigned 32-bit integers in a to packed singl... | vcvtudq2ps |
+| `_mm256_mask_cvtepu32_ps` | Convert packed unsigned 32-bit integers in a to packed singl... | vcvtudq2ps |
+| `_mm256_maskz_cvtepu32_ps` | Convert packed unsigned 32-bit integers in a to packed singl... | vcvtudq2ps |
+| `_mm_cvtepu32_ps` | Convert packed unsigned 32-bit integers in a to packed singl... | vcvtudq2ps |
+| `_mm_mask_cvtepu32_ps` | Convert packed unsigned 32-bit integers in a to packed singl... | vcvtudq2ps |
+| `_mm_maskz_cvtepu32_ps` | Convert packed unsigned 32-bit integers in a to packed singl... | vcvtudq2ps |
 
 
