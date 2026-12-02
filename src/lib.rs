@@ -59,8 +59,10 @@
 //!
 //! Added in 0.9.29. See
 //! [from_context and token extraction](https://imazen.github.io/archmage/archmage/getting-started/tokens/).
-//! Use `.v3()` to extract a V3 token from a stronger proof; `as_x64v3()` instead
-//! checks whether the held token is exactly a V3 token.
+//! Given a generic token, use [`IntoConcreteToken::try_v3`] to recover a V3
+//! proof from a V3 token or a stronger descendant without CPU detection.
+//! Use `.v3()` on a concrete V4 token. [`IntoConcreteToken::as_x64v3`] checks
+//! for exact V3 identity.
 //!
 //! ## Safety
 //!
