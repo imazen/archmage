@@ -116,7 +116,7 @@ fn eval_pow_token_const<
     if const { crate::plan::token_tier::<T>() == crate::plan::TIER_V4 } {
         if const { N == 1 } {
             let mut out = [0.0; N];
-            out[0] = v3_scalar::<ELIDE>(t.try_v3().unwrap(), bases[0], n);
+            out[0] = native_scalar_v3_t::<ELIDE>(t.try_v3().unwrap(), bases[0], n);
             return out;
         }
         if const { N < 8 } {
@@ -128,7 +128,7 @@ fn eval_pow_token_const<
     if const { crate::plan::token_tier::<T>() == crate::plan::TIER_V3 } {
         if const { N == 1 } {
             let mut out = [0.0; N];
-            out[0] = v3_scalar::<ELIDE>(t.try_v3().unwrap(), bases[0], n);
+            out[0] = native_scalar_v3_t::<ELIDE>(t.try_v3().unwrap(), bases[0], n);
             return out;
         }
         #[cfg(feature = "avx512")]
@@ -143,7 +143,7 @@ fn eval_pow_token_const<
     if const { crate::plan::token_tier::<T>() == crate::plan::TIER_NEON } {
         if const { N == 1 } {
             let mut out = [0.0; N];
-            out[0] = neon_scalar::<ELIDE>(t.try_neon().unwrap(), bases[0], n);
+            out[0] = native_scalar_neon_t::<ELIDE>(t.try_neon().unwrap(), bases[0], n);
             return out;
         }
         return neon::<ELIDE, ZERO, N>(t.try_neon().unwrap(), bases, n);
@@ -153,7 +153,7 @@ fn eval_pow_token_const<
         if crate::wasm_fma::powf_f64_fuses() {
             if const { N == 1 } {
                 let mut out = [0.0; N];
-                out[0] = wasm_scalar::<ELIDE>(t.try_wasm128().unwrap(), bases[0], n);
+                out[0] = native_scalar_wasm128_t::<ELIDE>(t.try_wasm128().unwrap(), bases[0], n);
                 return out;
             }
             return wasm::<ELIDE, ZERO, N>(t.try_wasm128().unwrap(), bases, n);
@@ -440,13 +440,13 @@ fn run_pow_plan<const ELIDE: bool, const ZERO: bool, const N: usize>(
         let mut out = [0.0; N];
         out[0] = match plan {
             #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
-            Plan::V3(t) => v3_scalar::<ELIDE>(t, bases[0], n),
+            Plan::V3(t) => native_scalar_v3_t::<ELIDE>(t, bases[0], n),
             #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-            Plan::V4(t) => v3_scalar::<ELIDE>(t.v3(), bases[0], n),
+            Plan::V4(t) => native_scalar_v3_t::<ELIDE>(t.v3(), bases[0], n),
             #[cfg(target_arch = "aarch64")]
-            Plan::Neon(t) => neon_scalar::<ELIDE>(t, bases[0], n),
+            Plan::Neon(t) => native_scalar_neon_t::<ELIDE>(t, bases[0], n),
             #[cfg(target_arch = "wasm32")]
-            Plan::Wasm(t, true) => wasm_scalar::<ELIDE>(t, bases[0], n),
+            Plan::Wasm(t, true) => native_scalar_wasm128_t::<ELIDE>(t, bases[0], n),
             _ => highp_scalar::pow::<ScalarToken, { graph::SOFTWARE }, ELIDE>(
                 ScalarToken,
                 bases[0],
@@ -511,22 +511,9 @@ fn scalar<
     out
 }
 
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
-#[archmage::attune(wrap)]
-fn v3_scalar<const ELIDE: bool>(t: archmage::X64V3Token, x: f32, n: f32) -> f32 {
-    highp_scalar::pow::<archmage::X64V3Token, { graph::NATIVE }, ELIDE>(t, x, n)
-}
-
-#[cfg(target_arch = "aarch64")]
-#[archmage::attune(wrap)]
-fn neon_scalar<const ELIDE: bool>(t: archmage::NeonToken, x: f32, n: f32) -> f32 {
-    highp_scalar::pow::<archmage::NeonToken, { graph::NATIVE }, ELIDE>(t, x, n)
-}
-
-#[cfg(target_arch = "wasm32")]
-#[archmage::attune(wrap)]
-fn wasm_scalar<const ELIDE: bool>(t: archmage::Wasm128Token, x: f32, n: f32) -> f32 {
-    highp_scalar::pow::<archmage::Wasm128Token, { graph::NATIVE }, ELIDE>(t, x, n)
+#[archmage::attune(_v3_t, _neon_t, _wasm128_t)]
+fn native_scalar<const ELIDE: bool>(t: Token, x: f32, n: f32) -> f32 {
+    highp_scalar::pow::<Token, { graph::NATIVE }, ELIDE>(t, x, n)
 }
 
 #[cfg(any(
