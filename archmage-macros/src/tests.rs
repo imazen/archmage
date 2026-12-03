@@ -285,32 +285,32 @@ fn resolve_tier_names(names: &[&str], default_gates: bool) -> Vec<String> {
 #[test]
 fn resolve_defaults() {
     let tiers = resolve_tier_names(&["v4", "v3", "neon", "wasm128", "scalar"], true);
-    assert!(tiers.contains(&"v3".to_string()));
-    assert!(tiers.contains(&"scalar".to_string()));
+    assert!(tiers.iter().any(|t| t == "v3"));
+    assert!(tiers.iter().any(|t| t == "scalar"));
     // v4 gets auto-gated when default_feature_gates=true
-    assert!(tiers.contains(&"v4(avx512)".to_string()));
+    assert!(tiers.iter().any(|t| t == "v4(avx512)"));
 }
 
 #[test]
 fn resolve_additive_appends() {
     let tiers = resolve_tier_names(&["+v1"], true);
-    assert!(tiers.contains(&"v1".to_string()));
-    assert!(tiers.contains(&"v3".to_string())); // from defaults
-    assert!(tiers.contains(&"scalar".to_string())); // from defaults
+    assert!(tiers.iter().any(|t| t == "v1"));
+    assert!(tiers.iter().any(|t| t == "v3")); // from defaults
+    assert!(tiers.iter().any(|t| t == "scalar")); // from defaults
 }
 
 #[test]
 fn resolve_additive_v4_overrides_gate() {
     // +v4 should replace v4(avx512) with plain v4 (no gate)
     let tiers = resolve_tier_names(&["+v4"], true);
-    assert!(tiers.contains(&"v4".to_string())); // no gate
+    assert!(tiers.iter().any(|t| t == "v4")); // no gate
     assert!(!tiers.iter().any(|t| t == "v4(avx512)")); // gated version gone
 }
 
 #[test]
 fn resolve_additive_default_replaces_scalar() {
     let tiers = resolve_tier_names(&["+default"], true);
-    assert!(tiers.contains(&"default".to_string()));
+    assert!(tiers.iter().any(|t| t == "default"));
     assert!(!tiers.iter().any(|t| t == "scalar")); // scalar replaced
 }
 
@@ -319,7 +319,7 @@ fn resolve_subtractive_removes() {
     let tiers = resolve_tier_names(&["-neon", "-wasm128"], true);
     assert!(!tiers.iter().any(|t| t == "neon"));
     assert!(!tiers.iter().any(|t| t == "wasm128"));
-    assert!(tiers.contains(&"v3".to_string())); // others remain
+    assert!(tiers.iter().any(|t| t == "v3")); // others remain
 }
 
 #[test]
@@ -340,17 +340,17 @@ fn resolve_subtractive_removes_scalar_with_other_modifiers() {
         !tiers.iter().any(|t| t == "scalar"),
         "expected scalar to be removed, got {tiers:?}"
     );
-    assert!(tiers.contains(&"arm_v2".to_string()));
+    assert!(tiers.iter().any(|t| t == "arm_v2"));
 }
 
 #[test]
 fn resolve_mixed_add_remove() {
     let tiers = resolve_tier_names(&["-neon", "-wasm128", "+v1"], true);
-    assert!(tiers.contains(&"v1".to_string()));
+    assert!(tiers.iter().any(|t| t == "v1"));
     assert!(!tiers.iter().any(|t| t == "neon"));
     assert!(!tiers.iter().any(|t| t == "wasm128"));
-    assert!(tiers.contains(&"v3".to_string()));
-    assert!(tiers.contains(&"scalar".to_string()));
+    assert!(tiers.iter().any(|t| t == "v3"));
+    assert!(tiers.iter().any(|t| t == "scalar"));
 }
 
 #[test]
@@ -376,9 +376,9 @@ fn resolve_mixing_plus_and_plain_is_additive() {
 #[test]
 fn resolve_underscore_tier_name() {
     let tiers = resolve_tier_names(&["_v3", "_neon", "_scalar"], false);
-    assert!(tiers.contains(&"v3".to_string()));
-    assert!(tiers.contains(&"neon".to_string()));
-    assert!(tiers.contains(&"scalar".to_string()));
+    assert!(tiers.iter().any(|t| t == "v3"));
+    assert!(tiers.iter().any(|t| t == "neon"));
+    assert!(tiers.iter().any(|t| t == "scalar"));
 }
 
 // =========================================================================

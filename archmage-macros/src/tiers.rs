@@ -542,9 +542,17 @@ mod tests {
 
     #[test]
     fn plus_appends_new_tier() {
-        assert!(resolved_set(&["+arm_v2"], false).contains(&"arm_v2".to_string()));
+        assert!(
+            resolved_set(&["+arm_v2"], false)
+                .iter()
+                .any(|t| t == "arm_v2")
+        );
         // and keeps the default fallback
-        assert!(resolved_set(&["+arm_v2"], false).contains(&"scalar".to_string()));
+        assert!(
+            resolved_set(&["+arm_v2"], false)
+                .iter()
+                .any(|t| t == "scalar")
+        );
     }
 
     // ---- feature gating interaction ----
