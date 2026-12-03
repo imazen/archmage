@@ -510,7 +510,7 @@ fn eval_profile<V: F32Lanes, K: Kernel, const OP: u8, const ARITHMETIC: usize>(
 
 macro_rules! narrow_kernel_entries {
     ($cfg_entry:ident, $const_entry:ident, $float:ident, $lanes:literal) => {
-        #[archmage::attune(_*_t, -v4)]
+        #[archmage::attune(_*_t)]
         pub(super) fn $cfg_entry<const ARITHMETIC: usize>(
             token: Token,
             input: [f32; $lanes],
@@ -527,7 +527,7 @@ macro_rules! narrow_kernel_entries {
         }
 
         #[cfg(not(debug_assertions))]
-        #[archmage::attune(_*_t, -v4)]
+        #[archmage::attune(_*_t)]
         pub(super) fn $const_entry<K: Kernel, const OP: u8, const ARITHMETIC: usize>(
             token: Token,
             input: [f32; $lanes],

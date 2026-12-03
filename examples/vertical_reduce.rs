@@ -9,19 +9,21 @@
 //! For the f32 version using magetypes' ergonomic API, see:
 //! <https://github.com/imazen/archmage/blob/main/magetypes/examples/convolution.rs>
 
-#[cfg(not(target_arch = "x86_64"))]
+#![forbid(unsafe_code)]
+
+#[cfg(not(all(target_arch = "x86_64", target_feature = "sse2")))]
 fn main() {
     println!("This example requires x86_64 with AVX2");
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
 fn main() {
     x86_impl::run();
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
 mod x86_impl {
-    use archmage::{SimdToken, X64V3Token, arcane};
+    use archmage::prelude::*;
 
     const SHIFT: i32 = 15;
     const HALF: i32 = 1 << (SHIFT - 1);
@@ -32,7 +34,7 @@ mod x86_impl {
     /// (multiply by 32768 to convert from float).
     ///
     /// Formula: out[x] = clamp((sum(input[i][x] * weight[i]) + HALF) >> 15, 0, 255)
-    #[arcane(import_intrinsics)]
+    #[attune(wrap, import_intrinsics)]
     pub fn reduce_vertical_u8(
         _token: X64V3Token,
         inputs: &[&[u8]],
