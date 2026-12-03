@@ -121,12 +121,12 @@ fn body_and_wrapper_policies_remain_independent() {
             .collect();
         if f.sig.ident == "work_scalar_t" {
             assert!(matches!(f.vis, Visibility::Public(_)));
-            assert!(attributes.contains(&"# [inline (always)]".to_string()));
-            assert!(!attributes.contains(&"# [inline (never)]".to_string()));
+            assert!(attributes.iter().any(|a| a == "# [inline (always)]"));
+            assert!(!attributes.iter().any(|a| a == "# [inline (never)]"));
         } else {
             assert_eq!(f.sig.ident, "__attune_work_scalar");
             assert!(matches!(f.vis, Visibility::Inherited));
-            assert!(attributes.contains(&"# [inline (never)]".to_string()));
+            assert!(attributes.iter().any(|a| a == "# [inline (never)]"));
         }
     }
     assert_eq!(file.items.len(), 2);
