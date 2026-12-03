@@ -412,7 +412,7 @@ pub fn for_each_token_permutation(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, panic = "unwind"))]
 mod tests {
     use super::*;
 
@@ -423,7 +423,8 @@ mod tests {
         assert!(!OWNER_THREAD.is_poisoned());
 
         let mut calls = 0;
-        for_each_token_permutation(CompileTimePolicy::Warn, |_| calls += 1);
+        let report = for_each_token_permutation(CompileTimePolicy::Warn, |_| calls += 1);
         assert!(calls > 0);
+        assert_eq!(report.permutations_run, calls);
     }
 }
