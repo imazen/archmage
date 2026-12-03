@@ -5,6 +5,8 @@ use crate::{Execution, SimdVector, SliceError};
 pub(crate) struct Cfg<const CFG: u128>;
 
 impl<const CFG: u128> graph::Kernel for Cfg<CFG> {
+    const BACKEND: bool = ExpfOptions::decode_const(CFG).is_backend();
+    const CALLER: bool = ExpfOptions::decode_const(CFG).is_caller();
     const RANGED: bool = graph::KernelCfg::from_options(ExpfOptions::decode_const(CFG)).ranged;
     const FULL: bool = graph::KernelCfg::from_options(ExpfOptions::decode_const(CFG)).full;
     const CLAMP_OOB: bool =
@@ -33,79 +35,53 @@ impl<const CFG: u128> graph::Kernel for Cfg<CFG> {
 }
 
 macro_rules! vector {
-    ($run:ident, $profile:ident, $dispatch:ident, $float:ident, $bound:ident, $n:literal) => {
+    ($run:ident, $dispatch_token:ident, $float:ident, $bound:ident) => {
         #[inline(always)]
         pub(crate) fn $run<const CFG: u128, const OP: u8, T: magetypes::simd::backends::$bound>(
             token: T,
             input: magetypes::simd::generic::$float<T>,
         ) -> Result<magetypes::simd::generic::$float<T>, ExpfError> {
-            let opts = const {
-                let o = ExpfOptions::decode_const(CFG);
-                o.validate();
-                o
-            };
-            let backend = opts.is_backend();
-            let caller = dispatch::select(token, Execution::Caller, backend, false);
-            let widen_v3 = $n == 16;
-            if matches!(caller, dispatch::Plan::Software) || (widen_v3 && !opts.is_caller()) {
-                if opts.is_caller() {
-                    return if backend {
-                        graph::$profile::<T, Cfg<CFG>, OP, { graph::NATIVE }>(token, input)
-                    } else {
-                        graph::$profile::<T, Cfg<CFG>, OP, { graph::SOFTWARE }>(token, input)
-                    };
-                }
-                let plan = dispatch::select(token, Execution::Upgrade, backend, widen_v3);
-                if !plan.same_tier(caller) || matches!(caller, dispatch::Plan::Software) {
-                    let arr = input.to_array();
-                    let result = if backend {
-                        dispatch::$dispatch::<Cfg<CFG>, OP, true>(plan, arr)
-                    } else {
-                        dispatch::$dispatch::<Cfg<CFG>, OP, false>(plan, arr)
-                    }?;
-                    return Ok(magetypes::simd::generic::$float::from_array_t(
-                        token, result,
-                    ));
-                }
+            const {
+                ExpfOptions::decode_const(CFG).validate();
             }
-            #[cfg(target_arch = "wasm32")]
-            if matches!(caller, dispatch::Plan::Wasm(_, false)) {
-                return graph::$profile::<T, Cfg<CFG>, OP, { graph::WASM_SOFTWARE }>(token, input);
-            }
-            graph::$profile::<T, Cfg<CFG>, OP, { graph::NATIVE }>(token, input)
+            let result = dispatch::$dispatch_token::<Cfg<CFG>, OP, T>(token, input.to_array())?;
+            Ok(magetypes::simd::generic::$float::from_array_t(
+                token, result,
+            ))
         }
     };
 }
-vector!(run4, profile4, run4_const, f32x4, F32x4Convert, 4);
-vector!(run8, profile8, run8_const, f32x8, F32x8Convert, 8);
+vector!(run4, run4_token_const, f32x4, F32x4Convert);
+vector!(run8, run8_token_const, f32x8, F32x8Convert);
 #[cfg(feature = "w512")]
-vector!(run16, profile16, run16_const, f32x16, F32x16Convert, 16);
+vector!(run16, run16_token_const, f32x16, F32x16Convert);
 
 #[inline(always)]
 fn scalar_with_token<const CFG: u128, const OP: u8, T: magetypes::simd::backends::F32x4Convert>(
     token: T,
     x: f32,
 ) -> Result<f32, ExpfError> {
-    let opts = const {
-        let opts = ExpfOptions::decode_const(CFG);
-        opts.validate();
-        opts
-    };
-    let backend = opts.is_backend();
-    if token.as_scalar().is_some() {
-        let plan = if opts.is_caller() {
-            dispatch::Plan::Software
-        } else {
-            dispatch::select(token, Execution::Upgrade, backend, false)
-        };
-        return if backend {
-            dispatch::run1_const::<Cfg<CFG>, OP, true>(plan, x)
-        } else {
-            dispatch::run1_const::<Cfg<CFG>, OP, false>(plan, x)
-        };
+    const {
+        ExpfOptions::decode_const(CFG).validate();
     }
-    run4::<CFG, OP, T>(token, magetypes::simd::generic::f32x4::splat_t(token, x))
-        .map(|v| v.to_array()[0])
+    if const { crate::plan::token_tier::<T>() == crate::plan::TIER_SCALAR } {
+        if const { ExpfOptions::decode_const(CFG).is_caller() } {
+            return if const { ExpfOptions::decode_const(CFG).is_backend() } {
+                graph::kernel1_with::<Cfg<CFG>, OP, { graph::NATIVE }>(x)
+            } else {
+                graph::kernel1_with::<Cfg<CFG>, OP, { graph::SOFTWARE }>(x)
+            };
+        }
+        let plan = dispatch::select(
+            token,
+            Execution::Upgrade,
+            const { ExpfOptions::decode_const(CFG).is_backend() },
+            false,
+        );
+        return dispatch::run1_const::<Cfg<CFG>, OP>(plan, x);
+    }
+    dispatch::run4_token_const::<Cfg<CFG>, OP, T>(token, [x; 4])
+        .map(|v| v[0])
         .map_err(|error| ExpfError {
             lane_mask: 1,
             ..error
@@ -218,27 +194,15 @@ fn slice_const<const CFG: u128, const OP: u8, T: archmage::IntoConcreteToken>(
     src: &[f32],
     dst: &mut [f32],
 ) -> Result<(), SliceError<ExpfErrorKind>> {
-    let opts = const {
-        let o = ExpfOptions::decode_const(CFG);
-        o.validate();
-        o
-    };
+    const {
+        ExpfOptions::decode_const(CFG).validate();
+    }
     assert_eq!(src.len(), dst.len(), "expf slice lengths differ");
-    let exec = if opts.is_caller() {
-        Execution::Caller
-    } else {
-        Execution::Upgrade
-    };
-    let backend = opts.is_backend();
-    let plan = dispatch::select(token, exec, backend, true);
-    let res = if backend {
-        dispatch::run_slice_const::<Cfg<CFG>, OP, true>(plan, src, dst)
-    } else {
-        dispatch::run_slice_const::<Cfg<CFG>, OP, false>(plan, src, dst)
-    };
-    res.map_err(|(base, e)| SliceError {
-        kind: e.kind,
-        index: base + e.lane_mask.trailing_zeros().min(15) as usize,
+    dispatch::run_slice_token_const::<Cfg<CFG>, OP, T>(token, src, dst).map_err(|(base, e)| {
+        SliceError {
+            kind: e.kind,
+            index: base + e.lane_mask.trailing_zeros().min(15) as usize,
+        }
     })
 }
 

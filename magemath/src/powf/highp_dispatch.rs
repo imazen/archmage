@@ -22,16 +22,149 @@ pub(super) fn for_token_const<const CFG: u128, T: archmage::IntoConcreteToken, c
     bases: [f32; N],
     n: f32,
 ) -> Result<[f32; N], PowfError> {
-    let (opts, cfg) = const {
-        let opts = PowfOptions::decode_const(CFG);
-        (opts, HighpCfg::from_options(opts))
-    };
+    let cfg = const { HighpCfg::from_options(PowfOptions::decode_const(CFG)) };
     #[cfg(feature = "std")]
-    if opts.is_backend() {
+    if const { PowfOptions::decode_const(CFG).is_backend() } {
         return highp::run_cfg(cfg, bases, n);
     }
-    let plan = select(t, opts.is_caller(), N >= 8);
-    eval_array(plan, cfg, bases, n)
+    if const {
+        let c = HighpCfg::from_options(PowfOptions::decode_const(CFG));
+        !c.elide || c.subnormals
+    } {
+        run_token_const::<CFG, false, false, T, N>(t, cfg, bases, n)
+    } else if const { HighpCfg::from_options(PowfOptions::decode_const(CFG)).zero } {
+        run_token_const::<CFG, true, true, T, N>(t, cfg, bases, n)
+    } else {
+        run_token_const::<CFG, true, false, T, N>(t, cfg, bases, n)
+    }
+}
+
+#[cfg_attr(debug_assertions, inline(never))]
+#[cfg_attr(not(debug_assertions), inline(always))]
+fn run_token_const<
+    const CFG: u128,
+    const ELIDE: bool,
+    const ZERO: bool,
+    T: archmage::IntoConcreteToken,
+    const N: usize,
+>(
+    t: T,
+    cfg: HighpCfg,
+    bases: [f32; N],
+    n: f32,
+) -> Result<[f32; N], PowfError> {
+    let (bases, nan_mask) = prepare::<true, N>(cfg, bases, n)?;
+    let out = if const { HighpCfg::from_options(PowfOptions::decode_const(CFG)).alg_kind != 0 } {
+        eval_alg_token_const::<CFG, T, N>(t, cfg.alg_kind, bases)
+    } else {
+        eval_pow_token_const::<CFG, ELIDE, ZERO, T, N>(t, bases, n)
+    };
+    finish::<true, N>(cfg, &bases, out, n, nan_mask)
+}
+
+#[inline(always)]
+fn eval_alg_token_const<const CFG: u128, T: archmage::IntoConcreteToken, const N: usize>(
+    t: T,
+    alg_kind: u8,
+    bases: [f32; N],
+) -> [f32; N] {
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
+    if const { crate::plan::token_tier::<T>() == crate::plan::TIER_V4 } {
+        if const { N < 8 } {
+            return v3_alg::<N>(t.try_v3().unwrap(), alg_kind, bases);
+        }
+        return v4_alg::<N>(t.try_v4().unwrap(), alg_kind, bases);
+    }
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    if const { crate::plan::token_tier::<T>() == crate::plan::TIER_V3 } {
+        #[cfg(feature = "avx512")]
+        if const { N >= 8 && !PowfOptions::decode_const(CFG).is_caller() }
+            && let Some(v4) = crate::plan::upgrade_v4()
+        {
+            return v4_alg::<N>(v4, alg_kind, bases);
+        }
+        return v3_alg::<N>(t.try_v3().unwrap(), alg_kind, bases);
+    }
+    #[cfg(target_arch = "aarch64")]
+    if const { crate::plan::token_tier::<T>() == crate::plan::TIER_NEON } {
+        return neon_alg::<N>(t.try_neon().unwrap(), alg_kind, bases);
+    }
+    #[cfg(target_arch = "wasm32")]
+    if const { crate::plan::token_tier::<T>() == crate::plan::TIER_WASM } {
+        return wasm_alg::<N>(t.try_wasm128().unwrap(), alg_kind, bases);
+    }
+    if const { PowfOptions::decode_const(CFG).is_caller() } {
+        return highp::eval_alg_token::<_, N>(ScalarToken, alg_kind, bases);
+    }
+    let plan = select(t, false, N >= 8);
+    run_alg_plan::<N>(plan, alg_kind, bases)
+}
+
+#[inline(always)]
+fn eval_pow_token_const<
+    const CFG: u128,
+    const ELIDE: bool,
+    const ZERO: bool,
+    T: archmage::IntoConcreteToken,
+    const N: usize,
+>(
+    t: T,
+    bases: [f32; N],
+    n: f32,
+) -> [f32; N] {
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
+    if const { crate::plan::token_tier::<T>() == crate::plan::TIER_V4 } {
+        if const { N == 1 } {
+            let mut out = [0.0; N];
+            out[0] = v3_scalar::<ELIDE>(t.try_v3().unwrap(), bases[0], n);
+            return out;
+        }
+        if const { N < 8 } {
+            return v3::<ELIDE, ZERO, N>(t.try_v3().unwrap(), bases, n);
+        }
+        return v4::<ELIDE, ZERO, N>(t.try_v4().unwrap(), bases, n);
+    }
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    if const { crate::plan::token_tier::<T>() == crate::plan::TIER_V3 } {
+        if const { N == 1 } {
+            let mut out = [0.0; N];
+            out[0] = v3_scalar::<ELIDE>(t.try_v3().unwrap(), bases[0], n);
+            return out;
+        }
+        #[cfg(feature = "avx512")]
+        if const { N >= 8 && !PowfOptions::decode_const(CFG).is_caller() }
+            && let Some(v4_tok) = crate::plan::upgrade_v4()
+        {
+            return v4::<ELIDE, ZERO, N>(v4_tok, bases, n);
+        }
+        return v3::<ELIDE, ZERO, N>(t.try_v3().unwrap(), bases, n);
+    }
+    #[cfg(target_arch = "aarch64")]
+    if const { crate::plan::token_tier::<T>() == crate::plan::TIER_NEON } {
+        if const { N == 1 } {
+            let mut out = [0.0; N];
+            out[0] = neon_scalar::<ELIDE>(t.try_neon().unwrap(), bases[0], n);
+            return out;
+        }
+        return neon::<ELIDE, ZERO, N>(t.try_neon().unwrap(), bases, n);
+    }
+    #[cfg(target_arch = "wasm32")]
+    if const { crate::plan::token_tier::<T>() == crate::plan::TIER_WASM } {
+        if crate::wasm_fma::powf_f64_fuses() {
+            if const { N == 1 } {
+                let mut out = [0.0; N];
+                out[0] = wasm_scalar::<ELIDE>(t.try_wasm128().unwrap(), bases[0], n);
+                return out;
+            }
+            return wasm::<ELIDE, ZERO, N>(t.try_wasm128().unwrap(), bases, n);
+        }
+        return scalar::<ScalarToken, { graph::SOFTWARE }, ELIDE, N>(ScalarToken, bases, n);
+    }
+    if const { PowfOptions::decode_const(CFG).is_caller() } {
+        return scalar::<ScalarToken, { graph::SOFTWARE }, ELIDE, N>(ScalarToken, bases, n);
+    }
+    let plan = select(t, false, N >= 8);
+    run_pow_plan::<ELIDE, ZERO, N>(plan, bases, n)
 }
 
 #[cfg_attr(debug_assertions, inline(never))]
@@ -42,11 +175,150 @@ pub(super) fn for_token_slice_const<const CFG: u128, T: archmage::IntoConcreteTo
     dst: &mut [f32],
     n: f32,
 ) -> Result<(), SliceError<PowfErrorKind>> {
-    let (opts, cfg) = const {
-        let opts = PowfOptions::decode_const(CFG);
-        (opts, HighpCfg::from_options(opts))
-    };
-    slice_with_options(t, opts, cfg, src, dst, n)
+    let cfg = const { HighpCfg::from_options(PowfOptions::decode_const(CFG)) };
+    #[cfg(feature = "std")]
+    if const { PowfOptions::decode_const(CFG).is_backend() } {
+        return std_slice(cfg, src, dst, n);
+    }
+    if const {
+        let c = HighpCfg::from_options(PowfOptions::decode_const(CFG));
+        c.full || c.assume
+    } {
+        slice_token_const_validate::<CFG, false, T>(t, cfg, src, dst, n)
+    } else {
+        slice_token_const_validate::<CFG, true, T>(t, cfg, src, dst, n)
+    }
+}
+
+#[inline(always)]
+fn slice_token_const_validate<
+    const CFG: u128,
+    const VALIDATE: bool,
+    T: archmage::IntoConcreteToken,
+>(
+    t: T,
+    cfg: HighpCfg,
+    src: &[f32],
+    dst: &mut [f32],
+    n: f32,
+) -> Result<(), SliceError<PowfErrorKind>> {
+    if const { HighpCfg::from_options(PowfOptions::decode_const(CFG)).alg_kind != 0 } {
+        slice_token_const_run::<CFG, false, false, VALIDATE, true, T>(t, cfg, src, dst, n)
+    } else if const {
+        let c = HighpCfg::from_options(PowfOptions::decode_const(CFG));
+        !c.elide || c.subnormals
+    } {
+        slice_token_const_run::<CFG, false, false, VALIDATE, false, T>(t, cfg, src, dst, n)
+    } else if const { HighpCfg::from_options(PowfOptions::decode_const(CFG)).zero } {
+        slice_token_const_run::<CFG, true, true, VALIDATE, false, T>(t, cfg, src, dst, n)
+    } else {
+        slice_token_const_run::<CFG, true, false, VALIDATE, false, T>(t, cfg, src, dst, n)
+    }
+}
+
+#[inline(always)]
+fn slice_token_const_run<
+    const CFG: u128,
+    const ELIDE: bool,
+    const ZERO: bool,
+    const VALIDATE: bool,
+    const ALGEBRAIC: bool,
+    T: archmage::IntoConcreteToken,
+>(
+    t: T,
+    cfg: HighpCfg,
+    src: &[f32],
+    dst: &mut [f32],
+    n: f32,
+) -> Result<(), SliceError<PowfErrorKind>> {
+    macro_rules! finish_slice {
+        ($plan:expr, $res:expr) => {{
+            let Err((base, error)) = $res else {
+                return Ok(());
+            };
+            if const { PowfOptions::decode_const(CFG).is_infallible() } {
+                return Err(SliceError {
+                    kind: error.kind,
+                    index: base,
+                });
+            }
+            let plan = $plan;
+            let width = plan.midp_slice_width().min(8);
+            if width == 1 || src.len() - base < width {
+                return Err(SliceError {
+                    kind: error.kind,
+                    index: base,
+                });
+            }
+            return Err(refine_highp_chunk(plan, cfg, src, base, error, n));
+        }};
+    }
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
+    if const { crate::plan::token_tier::<T>() == crate::plan::TIER_V4 } {
+        let v4 = t.try_v4().unwrap();
+        finish_slice!(
+            Plan::V4(v4),
+            v4_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(v4, cfg, src, dst, n)
+        );
+    }
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    if const { crate::plan::token_tier::<T>() == crate::plan::TIER_V3 } {
+        #[cfg(feature = "avx512")]
+        if const { !PowfOptions::decode_const(CFG).is_caller() }
+            && let Some(v4) = crate::plan::upgrade_v4()
+        {
+            finish_slice!(
+                Plan::V4(v4),
+                v4_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(v4, cfg, src, dst, n)
+            );
+        }
+        let v3 = t.try_v3().unwrap();
+        finish_slice!(
+            Plan::V3(v3),
+            v3_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(v3, cfg, src, dst, n)
+        );
+    }
+    #[cfg(target_arch = "aarch64")]
+    if const { crate::plan::token_tier::<T>() == crate::plan::TIER_NEON } {
+        let neon = t.try_neon().unwrap();
+        finish_slice!(
+            Plan::Neon(neon),
+            neon_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(neon, cfg, src, dst, n)
+        );
+    }
+    #[cfg(target_arch = "wasm32")]
+    if const { crate::plan::token_tier::<T>() == crate::plan::TIER_WASM } {
+        let wasm = t.try_wasm128().unwrap();
+        if crate::wasm_fma::powf_f64_fuses() {
+            finish_slice!(
+                Plan::Wasm(wasm, true),
+                wasm_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(wasm, cfg, src, dst, n)
+            );
+        }
+        let Err((base, error)) = scalar_slice::<ELIDE, VALIDATE, ALGEBRAIC>(cfg, src, dst, n)
+        else {
+            return Ok(());
+        };
+        return Err(SliceError {
+            kind: error.kind,
+            index: base,
+        });
+    }
+    if const { PowfOptions::decode_const(CFG).is_caller() } {
+        let Err((base, error)) = scalar_slice::<ELIDE, VALIDATE, ALGEBRAIC>(cfg, src, dst, n)
+        else {
+            return Ok(());
+        };
+        return Err(SliceError {
+            kind: error.kind,
+            index: base,
+        });
+    }
+    let plan = select(t, false, true);
+    finish_slice!(
+        plan,
+        run_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(plan, cfg, src, dst, n)
+    );
 }
 
 #[cfg_attr(debug_assertions, inline(never))]
@@ -137,6 +409,71 @@ fn finish<const VALIDATE: bool, const N: usize>(
     Ok(out)
 }
 
+#[inline(always)]
+fn run_alg_plan<const N: usize>(plan: Plan, alg_kind: u8, bases: [f32; N]) -> [f32; N] {
+    match plan {
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+        Plan::V3(t) => v3_alg::<N>(t, alg_kind, bases),
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
+        Plan::V4(t) => {
+            if const { N < 8 } {
+                v3_alg::<N>(t.v3(), alg_kind, bases)
+            } else {
+                v4_alg::<N>(t, alg_kind, bases)
+            }
+        }
+        #[cfg(target_arch = "aarch64")]
+        Plan::Neon(t) => neon_alg::<N>(t, alg_kind, bases),
+        #[cfg(target_arch = "wasm32")]
+        Plan::Wasm(t, _) => wasm_alg::<N>(t, alg_kind, bases),
+        _ => highp::eval_alg_token::<_, N>(ScalarToken, alg_kind, bases),
+    }
+}
+
+#[inline(always)]
+fn run_pow_plan<const ELIDE: bool, const ZERO: bool, const N: usize>(
+    plan: Plan,
+    bases: [f32; N],
+    n: f32,
+) -> [f32; N] {
+    if const { N == 1 } {
+        let mut out = [0.0; N];
+        out[0] = match plan {
+            #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+            Plan::V3(t) => v3_scalar::<ELIDE>(t, bases[0], n),
+            #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
+            Plan::V4(t) => v3_scalar::<ELIDE>(t.v3(), bases[0], n),
+            #[cfg(target_arch = "aarch64")]
+            Plan::Neon(t) => neon_scalar::<ELIDE>(t, bases[0], n),
+            #[cfg(target_arch = "wasm32")]
+            Plan::Wasm(t, true) => wasm_scalar::<ELIDE>(t, bases[0], n),
+            _ => highp_scalar::pow::<ScalarToken, { graph::SOFTWARE }, ELIDE>(
+                ScalarToken,
+                bases[0],
+                n,
+            ),
+        };
+        return out;
+    }
+    match plan {
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+        Plan::V3(t) => v3::<ELIDE, ZERO, N>(t, bases, n),
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
+        Plan::V4(t) => {
+            if const { N < 8 } {
+                v3::<ELIDE, ZERO, N>(t.v3(), bases, n)
+            } else {
+                v4::<ELIDE, ZERO, N>(t, bases, n)
+            }
+        }
+        #[cfg(target_arch = "aarch64")]
+        Plan::Neon(t) => neon::<ELIDE, ZERO, N>(t, bases, n),
+        #[cfg(target_arch = "wasm32")]
+        Plan::Wasm(t, true) => wasm::<ELIDE, ZERO, N>(t, bases, n),
+        _ => scalar::<ScalarToken, { graph::SOFTWARE }, ELIDE, N>(ScalarToken, bases, n),
+    }
+}
+
 #[cfg_attr(debug_assertions, inline(never))]
 #[cfg_attr(not(debug_assertions), inline(always))]
 fn run<const ELIDE: bool, const ZERO: bool, const N: usize>(
@@ -147,33 +484,9 @@ fn run<const ELIDE: bool, const ZERO: bool, const N: usize>(
 ) -> Result<[f32; N], PowfError> {
     let (bases, nan_mask) = prepare::<true, N>(cfg, bases, n)?;
     let out = if cfg.alg_kind != 0 {
-        match plan {
-            #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
-            Plan::V3(t) => v3_alg::<N>(t, cfg.alg_kind, bases),
-            #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-            Plan::V4(t) => v4_alg::<N>(t, cfg.alg_kind, bases),
-            #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-            Plan::V4x(t) => v4x_alg::<N>(t, cfg.alg_kind, bases),
-            #[cfg(target_arch = "aarch64")]
-            Plan::Neon(t) => neon_alg::<N>(t, cfg.alg_kind, bases),
-            #[cfg(target_arch = "wasm32")]
-            Plan::Wasm(t, _) => wasm_alg::<N>(t, cfg.alg_kind, bases),
-            _ => highp::eval_alg_token::<_, N>(ScalarToken, cfg.alg_kind, bases),
-        }
+        run_alg_plan::<N>(plan, cfg.alg_kind, bases)
     } else {
-        match plan {
-            #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
-            Plan::V3(t) => v3::<ELIDE, ZERO, N>(t, bases, n),
-            #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-            Plan::V4(t) => v4::<ELIDE, ZERO, N>(t, bases, n),
-            #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-            Plan::V4x(t) => v4x::<ELIDE, ZERO, N>(t, bases, n),
-            #[cfg(target_arch = "aarch64")]
-            Plan::Neon(t) => neon::<ELIDE, ZERO, N>(t, bases, n),
-            #[cfg(target_arch = "wasm32")]
-            Plan::Wasm(t, true) => wasm::<ELIDE, ZERO, N>(t, bases, n),
-            _ => scalar::<ScalarToken, { graph::SOFTWARE }, ELIDE, N>(ScalarToken, bases, n),
-        }
+        run_pow_plan::<ELIDE, ZERO, N>(plan, bases, n)
     };
     finish::<true, N>(cfg, &bases, out, n, nan_mask)
 }
@@ -196,6 +509,24 @@ fn scalar<
         i += 1;
     }
     out
+}
+
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+#[archmage::attune(wrap)]
+fn v3_scalar<const ELIDE: bool>(t: archmage::X64V3Token, x: f32, n: f32) -> f32 {
+    highp_scalar::pow::<archmage::X64V3Token, { graph::NATIVE }, ELIDE>(t, x, n)
+}
+
+#[cfg(target_arch = "aarch64")]
+#[archmage::attune(wrap)]
+fn neon_scalar<const ELIDE: bool>(t: archmage::NeonToken, x: f32, n: f32) -> f32 {
+    highp_scalar::pow::<archmage::NeonToken, { graph::NATIVE }, ELIDE>(t, x, n)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[archmage::attune(wrap)]
+fn wasm_scalar<const ELIDE: bool>(t: archmage::Wasm128Token, x: f32, n: f32) -> f32 {
+    highp_scalar::pow::<archmage::Wasm128Token, { graph::NATIVE }, ELIDE>(t, x, n)
 }
 
 #[cfg(any(
@@ -262,9 +593,7 @@ macro_rules! packed_backend {
 #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
 packed_backend!(X64V3Token, packed4, v3, v3_alg, v3_slice, 8);
 #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-packed_backend!(X64V4Token, wide, v4, v4_alg, v4_slice, 8);
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-packed_backend!(X64V4xToken, wide, v4x, v4x_alg, v4x_slice, 8);
+packed_backend!(X64V4Token, packed8, v4, v4_alg, v4_slice, 8);
 #[cfg(target_arch = "aarch64")]
 packed_backend!(NeonToken, packed2, neon, neon_alg, neon_slice, 8);
 #[cfg(target_arch = "wasm32")]
@@ -415,8 +744,6 @@ fn run_slice<const ELIDE: bool, const ZERO: bool, const VALIDATE: bool, const AL
         Plan::V3(t) => v3_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(t, cfg, src, dst, n),
         #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
         Plan::V4(t) => v4_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(t, cfg, src, dst, n),
-        #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-        Plan::V4x(t) => v4x_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(t, cfg, src, dst, n),
         #[cfg(target_arch = "aarch64")]
         Plan::Neon(t) => neon_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(t, cfg, src, dst, n),
         #[cfg(target_arch = "wasm32")]

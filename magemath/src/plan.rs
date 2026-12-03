@@ -7,6 +7,86 @@
 use crate::Execution;
 use archmage::IntoConcreteToken;
 
+/// Compile-time hardware tier tags returned by [`token_tier`].
+pub(crate) const TIER_SCALAR: u8 = 0;
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+pub(crate) const TIER_V3: u8 = 1;
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
+pub(crate) const TIER_V4: u8 = 2;
+#[cfg(target_arch = "aarch64")]
+pub(crate) const TIER_NEON: u8 = 3;
+#[cfg(target_arch = "wasm32")]
+pub(crate) const TIER_WASM: u8 = 4;
+
+#[allow(dead_code)]
+const fn has_feature(csv: &str, needle: &str) -> bool {
+    let hay = csv.as_bytes();
+    let want = needle.as_bytes();
+    if want.is_empty() || want.len() > hay.len() {
+        return false;
+    }
+    let mut start = 0;
+    while start <= hay.len() {
+        let mut end = start;
+        while end < hay.len() && hay[end] != b',' {
+            end += 1;
+        }
+        if end - start == want.len() {
+            let mut eq = true;
+            let mut i = 0;
+            while i < want.len() {
+                if hay[start + i] != want[i] {
+                    eq = false;
+                    break;
+                }
+                i += 1;
+            }
+            if eq {
+                return true;
+            }
+        }
+        if end == hay.len() {
+            break;
+        }
+        start = end + 1;
+    }
+    false
+}
+
+/// Compile-time hardware tier for any concrete Archmage token.
+///
+/// Using `const { token_tier::<T>() }` lets rustc prune unreachable tier and
+/// upgrade branches before monomorphization, keeping consumer LLVM IR compact
+/// without adding any public trait bounds.
+#[inline(always)]
+pub(crate) const fn token_tier<T: archmage::SimdToken>() -> u8 {
+    let f = T::TARGET_FEATURES;
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    {
+        #[cfg(feature = "avx512")]
+        if has_feature(f, "avx512f")
+            && has_feature(f, "avx512dq")
+            && has_feature(f, "avx512vl")
+            && has_feature(f, "avx512bw")
+        {
+            return TIER_V4;
+        }
+        if has_feature(f, "avx2") && has_feature(f, "fma") {
+            return TIER_V3;
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    if has_feature(f, "neon") {
+        return TIER_NEON;
+    }
+    #[cfg(target_arch = "wasm32")]
+    if has_feature(f, "simd128") {
+        return TIER_WASM;
+    }
+    let _ = f;
+    TIER_SCALAR
+}
+
 /// Selected execution tier for a `magemath` operation.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Plan {
@@ -14,8 +94,6 @@ pub(crate) enum Plan {
     V3(archmage::X64V3Token),
     #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
     V4(archmage::X64V4Token),
-    #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-    V4x(archmage::X64V4xToken),
     #[cfg(target_arch = "aarch64")]
     Neon(archmage::NeonToken),
     #[cfg(target_arch = "wasm32")]
@@ -27,22 +105,13 @@ pub(crate) enum Plan {
 
 impl Plan {
     #[inline(always)]
-    pub(crate) fn same_tier(self, other: Self) -> bool {
-        #[cfg(target_arch = "wasm32")]
-        if let (Self::Wasm(_, a), Self::Wasm(_, b)) = (self, other) {
-            return a == b;
-        }
-        core::mem::discriminant(&self) == core::mem::discriminant(&other)
-    }
-
-    #[inline(always)]
     pub(crate) fn midp_slice_width(self) -> usize {
         match self {
             Self::Software => 1,
             #[cfg(all(feature = "std", not(miri)))]
             Self::Std => 1,
             #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-            Self::V4(_) | Self::V4x(_) => 16,
+            Self::V4(_) => 16,
             #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
             Self::V3(_) => 8,
             #[cfg(target_arch = "aarch64")]
@@ -63,20 +132,19 @@ impl Plan {
 fn reattune_tier() -> Plan {
     archmage::reattune!(
         upgrade(),
-        [
-            _v4x_t(cfg(avx512)),
-            _v4_t(cfg(avx512)),
-            _v3_t,
-            _neon_t,
-            _wasm128_t,
-            _scalar_t
-        ]
+        [_v4_t(cfg(avx512)), _v3_t, _neon_t, _wasm128_t, _scalar_t]
     )
 }
 
-#[archmage::attune(_*_t, +v4(cfg(avx512)), +v4x(cfg(avx512)))]
+#[archmage::attune(_*_t, +v4(cfg(avx512)))]
 fn upgrade(token: Token) -> Plan {
     select_tier(token, Execution::Caller, false)
+}
+
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
+#[inline(always)]
+pub(crate) fn upgrade_v4() -> Option<archmage::X64V4Token> {
+    <archmage::X64V4Token as archmage::SimdToken>::summon()
 }
 
 /// Select the hardware tier without probing WASM FMA fusion or `std::f32::mul_add`.
@@ -94,21 +162,16 @@ pub(crate) fn select_tier<T: IntoConcreteToken>(
     #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
     {
         #[cfg(feature = "avx512")]
-        {
-            if let Some(t) = token.try_v4x() {
-                return Plan::V4x(t);
-            }
-            if let Some(t) = token.try_v4() {
-                return Plan::V4(t);
-            }
+        if let Some(t) = token.try_v4() {
+            return Plan::V4(t);
         }
         if let Some(v3) = token.try_v3() {
             #[cfg(feature = "avx512")]
-            if widen_v3 && execution == Execution::Upgrade {
-                let upgraded = reattune_tier();
-                if matches!(upgraded, Plan::V4(_) | Plan::V4x(_)) {
-                    return upgraded;
-                }
+            if widen_v3
+                && execution == Execution::Upgrade
+                && let Some(v4) = upgrade_v4()
+            {
+                return Plan::V4(v4);
             }
             return Plan::V3(v3);
         }

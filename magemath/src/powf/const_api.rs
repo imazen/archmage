@@ -5,6 +5,8 @@ use crate::{Execution, SimdVector, SliceError};
 pub(crate) struct Cfg<const CFG: u128>;
 
 impl<const CFG: u128> graph::Kernel for Cfg<CFG> {
+    const BACKEND: bool = PowfOptions::decode_const(CFG).is_backend();
+    const CALLER: bool = PowfOptions::decode_const(CFG).is_caller();
     const ZERO: bool = graph::KernelCfg::from_options(PowfOptions::decode_const(CFG)).zero;
     const SUBNORM: bool = graph::KernelCfg::from_options(PowfOptions::decode_const(CFG)).subnorm;
     const FLUSH_SUB: bool =
@@ -235,7 +237,7 @@ fn refine_midp_chunk(
 // compile a second, runtime-configurable graph for every checked slice.
 #[cold]
 #[inline(never)]
-fn refine_const_chunk<K: graph::Kernel, const BACKEND: bool>(
+fn refine_const_chunk<K: graph::Kernel>(
     plan: dispatch::Plan,
     src: &[f32],
     base: usize,
@@ -243,52 +245,32 @@ fn refine_const_chunk<K: graph::Kernel, const BACKEND: bool>(
     n: f32,
 ) -> SliceError<PowfErrorKind> {
     refine_slice_error(src, base, plan.midp_slice_width(), error, |x| {
-        dispatch::run1_const::<K, BACKEND>(plan, x, n)
+        dispatch::run1_const::<K>(plan, x, n)
     })
 }
 
 macro_rules! vector {
-    ($run:ident, $run_const:ident, $inner:ident, $profile:ident, $dispatch:ident, $float:ident, $bound:ident, $n:literal) => {
+    ($run:ident, $run_const:ident, $inner:ident, $dispatch_token:ident, $float:ident, $bound:ident, $n:literal) => {
         #[inline(always)]
         fn $inner<const CFG: u128, T: magetypes::simd::backends::$bound>(
-            opts: PowfOptions,
             token: T,
             input: magetypes::simd::generic::$float<T>,
             n: f32,
         ) -> Result<magetypes::simd::generic::$float<T>, PowfError> {
-            if opts.is_highp() {
-                let result = super::highp_dispatch::for_token_const::<CFG, T, $n>(token, input.to_array(), n)?;
+            if const { PowfOptions::decode_const(CFG).is_highp() } {
+                let result = super::highp_dispatch::for_token_const::<CFG, T, $n>(
+                    token,
+                    input.to_array(),
+                    n,
+                )?;
                 return Ok(magetypes::simd::generic::$float::from_array_t(
                     token, result,
                 ));
             }
-            let caller = select_plan(opts, token, Execution::Caller, false);
-            let widen_v3 = $n == 16;
-            if matches!(caller, dispatch::Plan::Software) || (widen_v3 && !opts.is_caller()) {
-                if opts.is_caller() {
-                    if opts.is_backend() {
-                        return graph::$profile::<T, Cfg<CFG>, { graph::NATIVE }>(token, input, n);
-                    }
-                    return graph::$profile::<T, Cfg<CFG>, { graph::SOFTWARE }>(token, input, n);
-                }
-                let plan = select_plan(opts, token, Execution::Upgrade, widen_v3);
-                if !plan.same_tier(caller) || matches!(caller, dispatch::Plan::Software) {
-                    let arr = input.to_array();
-                    let result = if opts.is_backend() {
-                        dispatch::$dispatch::<Cfg<CFG>, true>(plan, arr, n)
-                    } else {
-                        dispatch::$dispatch::<Cfg<CFG>, false>(plan, arr, n)
-                    }?;
-                    return Ok(magetypes::simd::generic::$float::from_array_t(
-                        token, result,
-                    ));
-                }
-            }
-            #[cfg(target_arch = "wasm32")]
-            if matches!(caller, dispatch::Plan::Wasm(_, false)) {
-                return graph::$profile::<T, Cfg<CFG>, { graph::WASM_SOFTWARE }>(token, input, n);
-            }
-            graph::$profile::<T, Cfg<CFG>, { graph::NATIVE }>(token, input, n)
+            let result = dispatch::$dispatch_token::<Cfg<CFG>, T>(token, input.to_array(), n)?;
+            Ok(magetypes::simd::generic::$float::from_array_t(
+                token, result,
+            ))
         }
 
         #[inline(always)]
@@ -309,7 +291,7 @@ macro_rules! vector {
             let Some(n) = prepare_exponent_for_cfg::<CFG, $n>(opts, n)? else {
                 return Ok(magetypes::simd::generic::$float::splat_t(token, f32::NAN));
             };
-            $inner::<CFG, T>(opts, token, input, n)
+            $inner::<CFG, T>(token, input, n)
         }
 
         #[inline(always)]
@@ -317,15 +299,15 @@ macro_rules! vector {
             token: T,
             input: magetypes::simd::generic::$float<T>,
         ) -> Result<magetypes::simd::generic::$float<T>, PowfError> {
-            let (opts, const_exp) = const {
+            let const_exp = const {
                 let o = PowfOptions::decode_const(CFG);
                 o.validate();
                 let Some(e) = o.const_exponent_value() else {
                     panic!("`*_const` methods require `.const_exponent(n)` on PowfOptions");
                 };
-                (o, e)
+                e
             };
-            $inner::<CFG, T>(opts, token, input, const_exp)
+            $inner::<CFG, T>(token, input, const_exp)
         }
     };
 }
@@ -333,8 +315,7 @@ vector!(
     run4,
     run4_const,
     run4_inner,
-    profile4,
-    run4_const,
+    run4_token_const,
     f32x4,
     F32x4Convert,
     4
@@ -343,8 +324,7 @@ vector!(
     run8,
     run8_const,
     run8_inner,
-    profile8,
-    run8_const,
+    run8_token_const,
     f32x8,
     F32x8Convert,
     8
@@ -354,8 +334,7 @@ vector!(
     run16,
     run16_const,
     run16_inner,
-    profile16,
-    run16_const,
+    run16_token_const,
     f32x16,
     F32x16Convert,
     16
@@ -548,42 +527,27 @@ fn slice_const_eval<const CFG: u128>(
     dst: &mut [f32],
     n: f32,
 ) -> Result<(), SliceError<PowfErrorKind>> {
-    let opts = const { PowfOptions::decode_const(CFG) };
-    let infallible = const { PowfOptions::decode_const(CFG).is_infallible() };
     if const { PowfOptions::decode_const(CFG).is_highp() } {
         return super::highp_dispatch::for_token_slice_const::<CFG, _>(token, src, dst, n);
     }
-    let exec = if opts.is_caller() {
-        Execution::Caller
-    } else {
-        Execution::Upgrade
-    };
-    let plan = select_plan(opts, token, exec, true);
-    if const { PowfOptions::decode_const(CFG).is_backend() } {
-        slice_const_with_plan::<Cfg<CFG>, true>(plan, infallible, src, dst, n)
-    } else {
-        slice_const_with_plan::<Cfg<CFG>, false>(plan, infallible, src, dst, n)
-    }
-}
-
-#[inline(always)]
-fn slice_const_with_plan<K: graph::Kernel, const BACKEND: bool>(
-    plan: dispatch::Plan,
-    infallible: bool,
-    src: &[f32],
-    dst: &mut [f32],
-    n: f32,
-) -> Result<(), SliceError<PowfErrorKind>> {
-    let Err((base, error)) = dispatch::run_slice::<K, BACKEND>(plan, src, dst, n) else {
+    let Err((plan, base, error)) =
+        dispatch::run_slice_token_const::<Cfg<CFG>, _>(token, src, dst, n)
+    else {
         return Ok(());
     };
-    if infallible || plan.midp_slice_width() == 1 {
+    if const { PowfOptions::decode_const(CFG).is_infallible() } {
         return Err(SliceError {
             kind: error.kind,
             index: base,
         });
     }
-    Err(refine_const_chunk::<K, BACKEND>(plan, src, base, error, n))
+    if plan.midp_slice_width() == 1 {
+        return Err(SliceError {
+            kind: error.kind,
+            index: base,
+        });
+    }
+    Err(refine_const_chunk::<Cfg<CFG>>(plan, src, base, error, n))
 }
 
 #[cfg_attr(debug_assertions, inline(never))]
@@ -593,33 +557,30 @@ fn scalar_eval_const<const CFG: u128, T: magetypes::simd::backends::F32x4Convert
     base: f32,
     n: f32,
 ) -> Result<f32, PowfError> {
-    let opts = const { PowfOptions::decode_const(CFG) };
     if const { PowfOptions::decode_const(CFG).is_highp() } {
         return super::highp_dispatch::for_token_const::<CFG, T, 1>(token, [base], n).map(|v| v[0]);
     }
-    if token.as_scalar().is_some() {
-        let plan = if opts.is_caller() {
-            dispatch::Plan::Software
+    if const { crate::plan::token_tier::<T>() == crate::plan::TIER_SCALAR } {
+        if const { PowfOptions::decode_const(CFG).is_caller() } {
+            return if const { PowfOptions::decode_const(CFG).is_backend() } {
+                graph::kernel1_with::<Cfg<CFG>, { graph::NATIVE }>(base, n)
+            } else {
+                graph::kernel1_with::<Cfg<CFG>, { graph::SOFTWARE }>(base, n)
+            };
+        }
+        let plan = if const { PowfOptions::decode_const(CFG).is_backend() } {
+            dispatch::select_relaxed(token, Execution::Upgrade, false)
         } else {
-            select_plan(opts, token, Execution::Upgrade, false)
+            dispatch::select(token, Execution::Upgrade, false)
         };
-        return if opts.is_backend() {
-            dispatch::run1_const::<Cfg<CFG>, true>(plan, base, n)
-        } else {
-            dispatch::run1_const::<Cfg<CFG>, false>(plan, base, n)
-        };
+        return dispatch::run1_const::<Cfg<CFG>>(plan, base, n);
     }
-    run4_inner::<CFG, T>(
-        opts,
-        token,
-        magetypes::simd::generic::f32x4::splat_t(token, base),
-        n,
-    )
-    .map(|v| v.to_array()[0])
-    .map_err(|error| PowfError {
-        lane_mask: 1,
-        ..error
-    })
+    dispatch::run4_token_const::<Cfg<CFG>, T>(token, [base; 4], n)
+        .map(|v| v[0])
+        .map_err(|error| PowfError {
+            lane_mask: 1,
+            ..error
+        })
 }
 
 /// Compile-time specialized `powf` operator configured by `const CFG: u128`
@@ -906,7 +867,7 @@ impl<const CFG: u128> Powf<CFG> {
     }
 
     /// Whole-slice `src[i]^n -> dst[i]` starting from `token` (reuses `token`
-    /// under `Execution::Caller`, or upgrades to `V4`/`V4x` when beneficial
+    /// under `Execution::Caller`, or upgrades to `V4` when beneficial
     /// under `Execution::Upgrade`).
     ///
     /// # Panics

@@ -12,6 +12,8 @@ use archmage::IntoConcreteToken as _;
 /// Arithmetic and domain knobs needed inside the vector graph. Execution and
 /// portability select an arithmetic provider before entering the graph.
 pub(super) trait Kernel: 'static {
+    const BACKEND: bool;
+    const CALLER: bool;
     /// `+0` is admitted and restored after the graph.
     const ZERO: bool;
     /// Positive subnormal bases (`0 < x < MIN_POSITIVE`) are normalized.
@@ -622,22 +624,9 @@ fn eval_profile<V: F32Lanes, K: Kernel, const ARITHMETIC: usize>(
     )
 }
 
-macro_rules! kernel_entries {
-    ($profile:ident, $cfg_entry:ident, $const_entry:ident, $float:ident, $bound:ident, $lanes:literal) => {
-        #[inline(always)]
-        pub(super) fn $profile<
-            T: magetypes::simd::backends::$bound,
-            K: Kernel,
-            const ARITHMETIC: usize,
-        >(
-            token: T,
-            input: magetypes::simd::generic::$float<T>,
-            exponent: f32,
-        ) -> Result<magetypes::simd::generic::$float<T>, PowfError> {
-            eval_profile::<_, K, ARITHMETIC>(token, input, exponent)
-        }
-
-        #[archmage::attune(_*_t, +v4(cfg(avx512)), +v4x(cfg(avx512)))]
+macro_rules! narrow_kernel_entries {
+    ($cfg_entry:ident, $const_entry:ident, $float:ident, $lanes:literal) => {
+        #[archmage::attune(_*_t, -v4)]
         pub(super) fn $cfg_entry<const ARITHMETIC: usize>(
             token: Token,
             bases: [f32; $lanes],
@@ -654,7 +643,7 @@ macro_rules! kernel_entries {
         }
 
         #[cfg(not(debug_assertions))]
-        #[archmage::attune(_*_t, +v4(cfg(avx512)), +v4x(cfg(avx512)))]
+        #[archmage::attune(_*_t, -v4)]
         pub(super) fn $const_entry<K: Kernel, const ARITHMETIC: usize>(
             token: Token,
             bases: [f32; $lanes],
@@ -670,17 +659,40 @@ macro_rules! kernel_entries {
     };
 }
 
-kernel_entries!(profile4, kernel4_cfg, kernel4_with, f32x4, F32x4Convert, 4);
-kernel_entries!(profile8, kernel8_cfg, kernel8_with, f32x8, F32x8Convert, 8);
+narrow_kernel_entries!(kernel4_cfg, kernel4_with, f32x4, 4);
+narrow_kernel_entries!(kernel8_cfg, kernel8_with, f32x8, 8);
+
 #[cfg(feature = "w512")]
-kernel_entries!(
-    profile16,
-    kernel16_cfg,
-    kernel16_with,
-    f32x16,
-    F32x16Convert,
-    16
-);
+#[archmage::attune(_*_t, +v4(cfg(avx512)))]
+pub(super) fn kernel16_cfg<const ARITHMETIC: usize>(
+    token: Token,
+    bases: [f32; 16],
+    exponent: f32,
+    cfg: KernelCfg,
+) -> Result<[f32; 16], PowfError> {
+    eval_dbg::<_, ARITHMETIC>(
+        token,
+        magetypes::simd::generic::f32x16::from_array_t(token, bases),
+        exponent,
+        cfg,
+    )
+    .map(|result| result.to_array())
+}
+
+#[cfg(all(feature = "w512", not(debug_assertions)))]
+#[archmage::attune(_*_t, +v4(cfg(avx512)))]
+pub(super) fn kernel16_with<K: Kernel, const ARITHMETIC: usize>(
+    token: Token,
+    bases: [f32; 16],
+    exponent: f32,
+) -> Result<[f32; 16], PowfError> {
+    eval_profile::<_, K, ARITHMETIC>(
+        token,
+        magetypes::simd::generic::f32x16::from_array_t(token, bases),
+        exponent,
+    )
+    .map(|result| result.to_array())
+}
 
 #[inline(always)]
 pub(super) fn kernel1_cfg<const ARITHMETIC: usize>(
@@ -791,8 +803,8 @@ pub(super) fn slice4_cfg<const ARITHMETIC: usize>(
     Ok(())
 }
 
-/// 16-lane AVX-512 (`V4`/`V4x`) whole-slice kernel parameterized on `KernelCfg`.
-#[archmage::attune(_v4_t(cfg(avx512)), _v4x_t(cfg(avx512)))]
+/// 16-lane AVX-512 (`V4`) whole-slice kernel parameterized on `KernelCfg`.
+#[archmage::attune(_v4_t(cfg(avx512)))]
 pub(super) fn slice16_cfg<const ARITHMETIC: usize>(
     token: Token,
     src: &[f32],
@@ -867,9 +879,9 @@ pub(super) fn slice4_with<K: Kernel, const ARITHMETIC: usize>(
     Ok(())
 }
 
-/// 16-lane AVX-512 (`V4`/`V4x`) whole-slice kernel (`zmm` native registers).
+/// 16-lane AVX-512 (`V4`) whole-slice kernel (`zmm` native registers).
 #[cfg(not(debug_assertions))]
-#[archmage::attune(_v4_t(cfg(avx512)), _v4x_t(cfg(avx512)))]
+#[archmage::attune(_v4_t(cfg(avx512)))]
 pub(super) fn slice16_with<K: Kernel, const ARITHMETIC: usize>(
     token: Token,
     src: &[f32],
