@@ -30,8 +30,8 @@ pub(super) fn for_token_const<const CFG: u128, T: archmage::IntoConcreteToken, c
     if opts.is_backend() {
         return highp::run_cfg(cfg, bases, n);
     }
-    let (plan, in_context) = select(t, opts.is_caller(), N >= 8);
-    eval_array(plan, in_context, cfg, bases, n)
+    let plan = select(t, opts.is_caller(), N >= 8);
+    eval_array(plan, cfg, bases, n)
 }
 
 #[cfg_attr(debug_assertions, inline(never))]
@@ -62,8 +62,8 @@ pub(super) fn for_token_cfg<T: archmage::IntoConcreteToken, const N: usize>(
     if opts.is_backend() {
         return highp::run_cfg(cfg, bases, n);
     }
-    let (plan, in_context) = select(t, opts.is_caller(), N >= 8);
-    eval_array(plan, in_context, cfg, bases, n)
+    let plan = select(t, opts.is_caller(), N >= 8);
+    eval_array(plan, cfg, bases, n)
 }
 
 #[cfg_attr(debug_assertions, inline(never))]
@@ -92,8 +92,8 @@ fn slice_with_options(
     if opts.is_backend() {
         return std_slice(cfg, src, dst, n);
     }
-    let (plan, in_context) = select(t, opts.is_caller(), true);
-    let Err((base, error)) = eval_slice(plan, in_context, cfg, src, dst, n) else {
+    let plan = select(t, opts.is_caller(), true);
+    let Err((base, error)) = eval_slice(plan, cfg, src, dst, n) else {
         return Ok(());
     };
     // Keep the known infallibility on this side of the cold call. At opt-z an
@@ -105,9 +105,7 @@ fn slice_with_options(
             index: base,
         });
     }
-    Err(refine_highp_chunk(
-        plan, in_context, cfg, src, base, error, n,
-    ))
+    Err(refine_highp_chunk(plan, cfg, src, base, error, n))
 }
 
 #[inline(always)]
@@ -143,99 +141,37 @@ fn finish<const VALIDATE: bool, const N: usize>(
 #[cfg_attr(not(debug_assertions), inline(always))]
 fn run<const ELIDE: bool, const ZERO: bool, const N: usize>(
     plan: Plan,
-    in_context: bool,
     cfg: HighpCfg,
     bases: [f32; N],
     n: f32,
 ) -> Result<[f32; N], PowfError> {
-    let _ = in_context;
     let (bases, nan_mask) = prepare::<true, N>(cfg, bases, n)?;
     let out = if cfg.alg_kind != 0 {
         match plan {
             #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
-            Plan::V3(t) => {
-                if in_context {
-                    highp::eval_alg_token::<_, N>(t, cfg.alg_kind, bases)
-                } else {
-                    v3_alg::<N>(t, cfg.alg_kind, bases)
-                }
-            }
+            Plan::V3(t) => v3_alg::<N>(t, cfg.alg_kind, bases),
             #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-            Plan::V4(t) => {
-                if in_context {
-                    highp::eval_alg_token::<_, N>(t, cfg.alg_kind, bases)
-                } else {
-                    v4_alg::<N>(t, cfg.alg_kind, bases)
-                }
-            }
+            Plan::V4(t) => v4_alg::<N>(t, cfg.alg_kind, bases),
             #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-            Plan::V4x(t) => {
-                if in_context {
-                    highp::eval_alg_token::<_, N>(t, cfg.alg_kind, bases)
-                } else {
-                    v4x_alg::<N>(t, cfg.alg_kind, bases)
-                }
-            }
+            Plan::V4x(t) => v4x_alg::<N>(t, cfg.alg_kind, bases),
             #[cfg(target_arch = "aarch64")]
-            Plan::Neon(t) => {
-                if in_context {
-                    highp::eval_alg_token::<_, N>(t, cfg.alg_kind, bases)
-                } else {
-                    neon_alg::<N>(t, cfg.alg_kind, bases)
-                }
-            }
+            Plan::Neon(t) => neon_alg::<N>(t, cfg.alg_kind, bases),
             #[cfg(target_arch = "wasm32")]
-            Plan::Wasm(t, _) => {
-                if in_context {
-                    highp::eval_alg_token::<_, N>(t, cfg.alg_kind, bases)
-                } else {
-                    wasm_alg::<N>(t, cfg.alg_kind, bases)
-                }
-            }
+            Plan::Wasm(t, _) => wasm_alg::<N>(t, cfg.alg_kind, bases),
             _ => highp::eval_alg_token::<_, N>(ScalarToken, cfg.alg_kind, bases),
         }
     } else {
         match plan {
             #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
-            Plan::V3(t) => {
-                if in_context {
-                    highp_simd::packed4::<archmage::X64V3Token, ELIDE, ZERO, N>(t, bases, n)
-                } else {
-                    v3::<ELIDE, ZERO, N>(t, bases, n)
-                }
-            }
+            Plan::V3(t) => v3::<ELIDE, ZERO, N>(t, bases, n),
             #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-            Plan::V4(t) => {
-                if in_context {
-                    highp_simd::wide::<archmage::X64V4Token, ELIDE, ZERO, N>(t, bases, n)
-                } else {
-                    v4::<ELIDE, ZERO, N>(t, bases, n)
-                }
-            }
+            Plan::V4(t) => v4::<ELIDE, ZERO, N>(t, bases, n),
             #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-            Plan::V4x(t) => {
-                if in_context {
-                    highp_simd::wide::<archmage::X64V4xToken, ELIDE, ZERO, N>(t, bases, n)
-                } else {
-                    v4x::<ELIDE, ZERO, N>(t, bases, n)
-                }
-            }
+            Plan::V4x(t) => v4x::<ELIDE, ZERO, N>(t, bases, n),
             #[cfg(target_arch = "aarch64")]
-            Plan::Neon(t) => {
-                if in_context {
-                    highp_simd::packed2::<archmage::NeonToken, ELIDE, ZERO, N>(t, bases, n)
-                } else {
-                    neon::<ELIDE, ZERO, N>(t, bases, n)
-                }
-            }
+            Plan::Neon(t) => neon::<ELIDE, ZERO, N>(t, bases, n),
             #[cfg(target_arch = "wasm32")]
-            Plan::Wasm(t, true) => {
-                if in_context {
-                    highp_simd::packed2::<archmage::Wasm128Token, ELIDE, ZERO, N>(t, bases, n)
-                } else {
-                    wasm::<ELIDE, ZERO, N>(t, bases, n)
-                }
-            }
+            Plan::Wasm(t, true) => wasm::<ELIDE, ZERO, N>(t, bases, n),
             _ => scalar::<ScalarToken, { graph::SOFTWARE }, ELIDE, N>(ScalarToken, bases, n),
         }
     };
@@ -267,8 +203,28 @@ fn scalar<
     target_arch = "aarch64",
     target_arch = "wasm32"
 ))]
+trait HighpChunk<const ELIDE: bool, const ZERO: bool, const N: usize>:
+    magetypes::simd::backends::F64x2Backend
+{
+    fn eval_chunk(self, x: [f32; N], n: f32) -> [f32; N];
+}
+
+#[cfg(any(
+    all(target_arch = "x86_64", target_feature = "sse2"),
+    target_arch = "aarch64",
+    target_arch = "wasm32"
+))]
 macro_rules! packed_backend {
-    ($token:ident, $packed:ident, $array:ident, $alg:ident, $slice:ident, $slice_boundary:ident, $width:literal) => {
+    ($token:ident, $packed:ident, $array:ident, $alg:ident, $slice:ident, $width:literal) => {
+        impl<const ELIDE: bool, const ZERO: bool> HighpChunk<ELIDE, ZERO, $width>
+            for archmage::$token
+        {
+            #[inline(always)]
+            fn eval_chunk(self, x: [f32; $width], n: f32) -> [f32; $width] {
+                highp_simd::$packed::<_, ELIDE, ZERO, $width>(self, x, n)
+            }
+        }
+
         #[archmage::attune(wrap)]
         fn $array<const ELIDE: bool, const ZERO: bool, const N: usize>(
             t: archmage::$token,
@@ -283,7 +239,7 @@ macro_rules! packed_backend {
             highp::eval_alg_token(t, kind, x)
         }
 
-        #[inline(always)]
+        #[archmage::attune(wrap)]
         fn $slice<
             const ELIDE: bool,
             const ZERO: bool,
@@ -291,77 +247,28 @@ macro_rules! packed_backend {
             const ALGEBRAIC: bool,
         >(
             t: archmage::$token,
-            in_context: bool,
             cfg: HighpCfg,
             src: &[f32],
             dst: &mut [f32],
             n: f32,
         ) -> SliceResult {
-            if in_context {
-                eval_slice_loop::<_, { graph::NATIVE }, ELIDE, VALIDATE, ALGEBRAIC, $width, _>(
-                    t,
-                    cfg,
-                    src,
-                    dst,
-                    n,
-                    highp_simd::$packed::<_, ELIDE, ZERO, $width>,
-                )
-            } else {
-                $slice_boundary::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(t, cfg, src, dst, n)
-            }
-        }
-
-        #[archmage::attune(wrap)]
-        fn $slice_boundary<
-            const ELIDE: bool,
-            const ZERO: bool,
-            const VALIDATE: bool,
-            const ALGEBRAIC: bool,
-        >(
-            t: archmage::$token,
-            cfg: HighpCfg,
-            src: &[f32],
-            dst: &mut [f32],
-            n: f32,
-        ) -> SliceResult {
-            eval_slice_loop::<_, { graph::NATIVE }, ELIDE, VALIDATE, ALGEBRAIC, $width, _>(
-                t,
-                cfg,
-                src,
-                dst,
-                n,
-                highp_simd::$packed::<_, ELIDE, ZERO, $width>,
+            eval_slice_loop::<_, { graph::NATIVE }, ELIDE, ZERO, VALIDATE, ALGEBRAIC, $width>(
+                t, cfg, src, dst, n,
             )
         }
     };
 }
 
 #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
-packed_backend!(X64V3Token, packed4, v3, v3_alg, v3_slice, v3_slice_t, 8);
+packed_backend!(X64V3Token, packed4, v3, v3_alg, v3_slice, 8);
 #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-packed_backend!(X64V4Token, wide, v4, v4_alg, v4_slice, v4_slice_t, 8);
+packed_backend!(X64V4Token, wide, v4, v4_alg, v4_slice, 8);
 #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-packed_backend!(X64V4xToken, wide, v4x, v4x_alg, v4x_slice, v4x_slice_t, 8);
+packed_backend!(X64V4xToken, wide, v4x, v4x_alg, v4x_slice, 8);
 #[cfg(target_arch = "aarch64")]
-packed_backend!(
-    NeonToken,
-    packed2,
-    neon,
-    neon_alg,
-    neon_slice,
-    neon_slice_t,
-    8
-);
+packed_backend!(NeonToken, packed2, neon, neon_alg, neon_slice, 8);
 #[cfg(target_arch = "wasm32")]
-packed_backend!(
-    Wasm128Token,
-    packed2,
-    wasm,
-    wasm_alg,
-    wasm_slice,
-    wasm_slice_t,
-    4
-);
+packed_backend!(Wasm128Token, packed2, wasm, wasm_alg, wasm_slice, 4);
 
 #[cfg(any(
     all(target_arch = "x86_64", target_feature = "sse2"),
@@ -411,20 +318,19 @@ fn eval_alg_slice_loop<T: magetypes::simd::backends::F64x2Backend, const N: usiz
 #[cfg_attr(debug_assertions, inline)]
 #[cfg_attr(not(debug_assertions), inline(always))]
 fn eval_slice_loop<
-    T: magetypes::simd::backends::F64x2Backend,
+    T: HighpChunk<ELIDE, ZERO, N>,
     const MODE: usize,
     const ELIDE: bool,
+    const ZERO: bool,
     const VALIDATE: bool,
     const ALGEBRAIC: bool,
     const N: usize,
-    F: FnMut(T, [f32; N], f32) -> [f32; N],
 >(
     t: T,
     cfg: HighpCfg,
     src: &[f32],
     dst: &mut [f32],
     n: f32,
-    mut eval_chunk: F,
 ) -> Result<(), (usize, PowfError)> {
     if ALGEBRAIC {
         return eval_alg_slice_loop::<T, N>(t, cfg, src, dst, n);
@@ -439,7 +345,7 @@ fn eval_slice_loop<
     for (i, (s, d)) in chunks.iter().zip(out_chunks.iter_mut()).enumerate() {
         let (bases, nan_mask) = highp::sanitize_bases_cfg::<N>(cfg, *s, n);
         highp::check_bases_cfg(cfg, &bases, n).map_err(|e| (i * N, e))?;
-        let mut out = eval_chunk(t, bases, n);
+        let mut out = t.eval_chunk(bases, n);
         highp::check_results_cfg(cfg, &bases, &out, n).map_err(|e| (i * N, e))?;
         highp::restore_nans(&mut out, nan_mask);
         *d = out;
@@ -499,59 +405,43 @@ fn scalar_slice<const ELIDE: bool, const VALIDATE: bool, const ALGEBRAIC: bool>(
 #[cfg_attr(not(debug_assertions), inline(always))]
 fn run_slice<const ELIDE: bool, const ZERO: bool, const VALIDATE: bool, const ALGEBRAIC: bool>(
     plan: Plan,
-    in_context: bool,
     cfg: HighpCfg,
     src: &[f32],
     dst: &mut [f32],
     n: f32,
 ) -> SliceResult {
-    let _ = in_context;
     match plan {
         #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
-        Plan::V3(t) => {
-            v3_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(t, in_context, cfg, src, dst, n)
-        }
+        Plan::V3(t) => v3_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(t, cfg, src, dst, n),
         #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-        Plan::V4(t) => {
-            v4_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(t, in_context, cfg, src, dst, n)
-        }
+        Plan::V4(t) => v4_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(t, cfg, src, dst, n),
         #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-        Plan::V4x(t) => {
-            v4x_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(t, in_context, cfg, src, dst, n)
-        }
+        Plan::V4x(t) => v4x_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(t, cfg, src, dst, n),
         #[cfg(target_arch = "aarch64")]
-        Plan::Neon(t) => {
-            neon_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(t, in_context, cfg, src, dst, n)
-        }
+        Plan::Neon(t) => neon_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(t, cfg, src, dst, n),
         #[cfg(target_arch = "wasm32")]
-        Plan::Wasm(t, true) => {
-            wasm_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(t, in_context, cfg, src, dst, n)
-        }
+        Plan::Wasm(t, true) => wasm_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(t, cfg, src, dst, n),
         _ => scalar_slice::<ELIDE, VALIDATE, ALGEBRAIC>(cfg, src, dst, n),
     }
 }
 
-// A caller already inside the selected tier can inline the numerical graph.
-// An upgrade uses one proof boundary around the whole operation.
+// Each native tier enters through an `#[attune(wrap)]` boundary: callers
+// already inside matching target features inline the inner kernel directly,
+// while plain baseline callers holding a proof token cross the boundary once
+// and get inline hardware FMA throughout the packed loop and scalar tail.
 #[inline(always)]
-fn select(t: impl archmage::IntoConcreteToken, caller_only: bool, wide: bool) -> (Plan, bool) {
-    let caller = super::dispatch::select_highp(t, Execution::Caller, false);
-    let plan = if caller_only {
-        caller
+fn select(t: impl archmage::IntoConcreteToken, caller_only: bool, wide: bool) -> Plan {
+    if caller_only {
+        super::dispatch::select_highp(t, Execution::Caller, false)
     } else {
         super::dispatch::select_highp(t, Execution::Upgrade, wide)
-    };
-    (
-        plan,
-        !matches!(caller, Plan::Software) && plan.same_tier(caller),
-    )
+    }
 }
 
 #[cold]
 #[inline(never)]
 fn refine_highp_chunk(
     plan: Plan,
-    in_context: bool,
     cfg: HighpCfg,
     src: &[f32],
     base: usize,
@@ -559,7 +449,7 @@ fn refine_highp_chunk(
     n: f32,
 ) -> SliceError<PowfErrorKind> {
     refine_slice_error(src, base, plan.midp_slice_width().min(8), error, |x| {
-        eval_array(plan, in_context, cfg, [x], n).map(|value| value[0])
+        eval_array(plan, cfg, [x], n).map(|value| value[0])
     })
 }
 
@@ -567,57 +457,48 @@ fn refine_highp_chunk(
 #[cfg_attr(not(debug_assertions), inline(always))]
 fn eval_array<const N: usize>(
     plan: Plan,
-    in_context: bool,
     cfg: HighpCfg,
     bases: [f32; N],
     n: f32,
 ) -> Result<[f32; N], PowfError> {
     if !cfg.elide || cfg.subnormals {
-        return run::<false, false, N>(plan, in_context, cfg, bases, n);
+        return run::<false, false, N>(plan, cfg, bases, n);
     }
     if cfg.zero {
-        run::<true, true, N>(plan, in_context, cfg, bases, n)
+        run::<true, true, N>(plan, cfg, bases, n)
     } else {
-        run::<true, false, N>(plan, in_context, cfg, bases, n)
+        run::<true, false, N>(plan, cfg, bases, n)
     }
 }
 
 #[cfg_attr(debug_assertions, inline(never))]
 #[cfg_attr(not(debug_assertions), inline(always))]
-fn eval_slice(
-    plan: Plan,
-    in_context: bool,
-    cfg: HighpCfg,
-    src: &[f32],
-    dst: &mut [f32],
-    n: f32,
-) -> SliceResult {
+fn eval_slice(plan: Plan, cfg: HighpCfg, src: &[f32], dst: &mut [f32], n: f32) -> SliceResult {
     if cfg.full || cfg.assume {
-        eval_slice_with_validation::<false>(plan, in_context, cfg, src, dst, n)
+        eval_slice_with_validation::<false>(plan, cfg, src, dst, n)
     } else {
-        eval_slice_with_validation::<true>(plan, in_context, cfg, src, dst, n)
+        eval_slice_with_validation::<true>(plan, cfg, src, dst, n)
     }
 }
 
 #[inline(always)]
 fn eval_slice_with_validation<const VALIDATE: bool>(
     plan: Plan,
-    in_context: bool,
     cfg: HighpCfg,
     src: &[f32],
     dst: &mut [f32],
     n: f32,
 ) -> SliceResult {
     if cfg.alg_kind != 0 {
-        return run_slice::<false, false, VALIDATE, true>(plan, in_context, cfg, src, dst, n);
+        return run_slice::<false, false, VALIDATE, true>(plan, cfg, src, dst, n);
     }
     if !cfg.elide || cfg.subnormals {
-        return run_slice::<false, false, VALIDATE, false>(plan, in_context, cfg, src, dst, n);
+        return run_slice::<false, false, VALIDATE, false>(plan, cfg, src, dst, n);
     }
     if cfg.zero {
-        run_slice::<true, true, VALIDATE, false>(plan, in_context, cfg, src, dst, n)
+        run_slice::<true, true, VALIDATE, false>(plan, cfg, src, dst, n)
     } else {
-        run_slice::<true, false, VALIDATE, false>(plan, in_context, cfg, src, dst, n)
+        run_slice::<true, false, VALIDATE, false>(plan, cfg, src, dst, n)
     }
 }
 

@@ -94,6 +94,9 @@ COST_RULES = {
 PANIC = re.compile(r"panicking|slice_index|panic_bounds_check|rust_begin_unwind")
 SOFT_FMA = re.compile(r"soft_fma|fmaf?_soft|fmaf?_exact|powf_soft_f32x4|software_lanes")
 CALL_MUT = re.compile(r"call_mut")
+LIBM_FMA = re.compile(r"(?:^|::|\b)fmaf?(?:\b|@)")
+SIMD_INNER = re.compile(r"___simd_inner_")
+X86_FMA = re.compile(r"^v?f[nm]*m(?:add|sub)")
 GOLDSCHMIDT = re.compile(r"goldschmidt|nostd_math.*sqrt", re.I)
 HELPER = re.compile(r"nostd_math|compiler_builtins|\b(?:memcpy|memmove|memset|memcmp)\b")
 FLOAT_DIV = re.compile(r"^(?:v?div(?:ps|pd|ss|sd)|fdiv|f(?:32(?:x4)?|64(?:x2)?)\.div)\b")
@@ -160,6 +163,65 @@ COMMON = ("powf_slice_scalar", *HIGHP, *SCALAR)
 RELAXED_LOG1P = ("log1p_around_backend", "log1p_greater_backend")
 I686_PROBES = ("powf_slice_scalar", *HIGHP, *SCALAR[:6],
                *(name for name in MATH if name.endswith("_scalar")))
+STD_HIGHP_PROBES = (
+    "highp_scalar_const_v3_plain",
+    "highp_scalar_v3_plain",
+    "highp_scalar_const_v3_context",
+    "highp_slice_const_v3_plain",
+)
+STD_HIGHP_SOURCE = """\
+use archmage::X64V3Token;
+use magemath::powf::{Powf, PowfOptions};
+
+const CFG_CONST: u128 = PowfOptions::new()
+    .base_range(4.0, (1u64 << 51) as f32)
+    .const_exponent(2.4)
+    .highp()
+    .bit_exact()
+    .assume_in_bounds()
+    .caller()
+    .bits();
+
+const CFG_VAR: u128 = PowfOptions::new()
+    .gamma()
+    .highp()
+    .bit_exact()
+    .assume_in_bounds()
+    .caller()
+    .bits();
+
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub fn highp_scalar_const_v3_plain(token: X64V3Token, base: f32) -> f32 {
+    Powf::<CFG_CONST>::scalar_const_with_token(token, base).unwrap()
+}
+
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub fn highp_scalar_v3_plain(token: X64V3Token, base: f32, exp: f32) -> f32 {
+    Powf::<CFG_VAR>::scalar_with_token(token, base, exp).unwrap()
+}
+
+#[archmage::attune(v3)]
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub fn highp_scalar_const_v3_context(token: X64V3Token, base: f32) -> f32 {
+    Powf::<CFG_CONST>::scalar_const_with_token(token, base).unwrap()
+}
+
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub unsafe fn highp_slice_const_v3_plain(
+    token: X64V3Token,
+    src: *const f32,
+    dst: *mut f32,
+    len: usize,
+) -> bool {
+    let src = unsafe { core::slice::from_raw_parts(src, len) };
+    let dst = unsafe { core::slice::from_raw_parts_mut(dst, len) };
+    Powf::<CFG_CONST>::slice_const_with_token(token, src, dst).is_ok()
+}
+"""
 
 
 def opcode(line):
@@ -402,6 +464,13 @@ def invariant_results(isa, name, decoded):
                                            for line, names, _ in decoded)])
     if name in ("powf_highp_v3", "powf_highp_v4x"):
         results.append(["call_mut", matching_calls(CALL_MUT)])
+    if name in STD_HIGHP_PROBES:
+        results.extend([
+            ["hardware_fma", sum(bool(X86_FMA.match(line)) for line in lines)],
+            ["libm_fma", matching_calls(LIBM_FMA)],
+            ["call_mut", matching_calls(CALL_MUT)],
+            ["simd_inner", matching_calls(SIMD_INNER)],
+        ])
     if name.startswith("scalar_sqrt_"):
         f32 = name.endswith("f32")
         native = {
@@ -452,6 +521,8 @@ def require_invariants(probes):
         for invariant, actual in metrics["invariants"]:
             if invariant in {"quad_pair", "hardware_sqrt", "relaxed_madd"}:
                 passes, expected = actual >= 1, ">= 1"
+            elif invariant == "hardware_fma":
+                passes, expected = actual >= 9, ">= 9"
             elif invariant == "gamma_ratio":
                 passes, expected = actual <= 1.6, "<= 1.6"
             else:
@@ -582,6 +653,69 @@ lto = "fat"
     ratio = shared[HIGHP[1]]["code_bytes"] / shared[HIGHP[0]]["code_bytes"]
     shared[HIGHP[1]]["invariants"].append(["gamma_ratio", ratio])
     return {f"{isa}/opt-{opt}/{key}": row for key, row in sorted(shared.items())}
+
+
+def collect_std_highp_fma(source, directory, toolchain, dump):
+    directory.mkdir(parents=True)
+    (directory / "src").mkdir()
+    (directory / "src/lib.rs").write_text(STD_HIGHP_SOURCE)
+    shutil.copy(source / "Cargo.lock", directory / "Cargo.lock")
+    (directory / "Cargo.toml").write_text(f"""\
+[package]
+name = "math_guard_std_highp_probe"
+version = "0.0.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+archmage = {{ path = {json.dumps(str(source))} }}
+magemath = {{ path = {json.dumps(str(source / "magemath"))}, features = ["std"] }}
+
+[profile.release]
+opt-level = 3
+panic = "abort"
+codegen-units = 1
+lto = "fat"
+
+[workspace]
+""")
+    target = TARGETS["x86_64"]
+    env = os.environ.copy()
+    for variable in (
+        "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC", "RUSTC_WRAPPER",
+        "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_TARGET", "CARGO_BUILD_RUSTFLAGS",
+        f"CARGO_TARGET_{target.upper().replace('-', '_')}_RUSTFLAGS",
+    ):
+        env.pop(variable, None)
+    for variable in dict(env):
+        if variable.startswith("CARGO_PROFILE_RELEASE_"):
+            env.pop(variable)
+    env.update(
+        TMPDIR=str(directory), CARGO_TARGET_DIR=str(directory / "target"),
+        CARGO_BUILD_BUILD_DIR=str(directory / "target"),
+        CARGO_INCREMENTAL="0",
+    )
+    asm = directory / "std_highp.s"
+    obj = directory / "std_highp.o"
+    command([
+        "cargo", toolchain, "rustc", "--release", "--lib", "--target", target, "-j", "2",
+        "--", f"--emit=asm={asm},obj={obj}",
+    ], cwd=directory, env=env)
+    bodies, aliases = parse_assembly("x86_64", asm.read_text())
+    sizes = elf_sizes(obj)
+    if dump:
+        out = dump / "std-highp-fma" / target
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "std_highp.s").write_text("".join(
+            f"{name}:\n" + "".join(f"\t{line}\n" for line in body)
+            for name, body in bodies.items()
+        ) + "".join(f"{name} = {dest}\n" for name, dest in aliases.items()))
+    return {
+        f"x86_64-std/opt-3/{name}": measure("x86_64", name, (name,), bodies, aliases, sizes)
+        for name in STD_HIGHP_PROBES
+    }
 
 
 def collect(refs, scratch, toolchain, dump):
@@ -904,6 +1038,27 @@ class GuardTests(unittest.TestCase):
         arm = self.score("aarch64", "powf_unit_unchecked", "\tldp q0, q1, [x0]\n\tmov b0, v1.b[15]")
         self.assertEqual(require_invariants({"sqrt": sqrt, "arm": arm}), [])
 
+    def test_std_highp_fma_requires_inline_fma_without_libm_or_inner_calls(self):
+        name = "highp_scalar_const_v3_plain"
+        nine_fmas = "\tvfmadd213sd %xmm0, %xmm1, %xmm2\n" * 9
+        clean = self.score("x86_64", name, nine_fmas + "\tretq")
+        self.assertEqual(require_invariants({name: clean}), [])
+
+        missing = self.score("x86_64", name, "\tvfmadd213sd %xmm0, %xmm1, %xmm2\n\tretq")
+        self.assertEqual(require_invariants({name: missing}), [f"{name}: hardware_fma 1 (expected >= 9)"])
+
+        libm_got = self.score(
+            "x86_64", name,
+            nine_fmas + "\tmovq fma@GOTPCREL(%rip), %rbx\n\tcallq *%rbx\n\tretq",
+        )
+        self.assertEqual(require_invariants({name: libm_got}), [f"{name}: libm_fma 1 (expected = 0)"])
+
+        simd_inner = self.score(
+            "x86_64", name,
+            nine_fmas + "\tcallq _RNv12F64x2Backend7mul_add20___simd_inner_mul_add\n\tretq",
+        )
+        self.assertEqual(require_invariants({name: simd_inner}), [f"{name}: simd_inner 1 (expected = 0)"])
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -911,6 +1066,7 @@ def main():
     modes.add_argument("--compare", nargs=2, metavar=("BASE_REF", "HEAD_REF"))
     modes.add_argument("--check-baseline", nargs="?", const=BASELINE, type=Path, metavar="PATH")
     modes.add_argument("--update-baseline", nargs="?", const=BASELINE, type=Path, metavar="PATH")
+    modes.add_argument("--std-highp-fma", action="store_true")
     modes.add_argument("--self-test", action="store_true")
     parser.add_argument("--dump-asm", type=Path, metavar="DIR")
     parser.add_argument("--llvm-drift-pct", type=float, default=15.0)
@@ -930,7 +1086,13 @@ def main():
     print(f'{compiler["rustc_version"]}, LLVM {compiler["llvm_version"]}', flush=True)
     with tempfile.TemporaryDirectory(prefix="magemath-codegen-", dir=tmp) as directory:
         scratch = Path(directory)
-        if args.compare:
+        if args.std_highp_fma:
+            probes = collect_std_highp_fma(ROOT, scratch / "std-highp-fma", toolchain, dump)
+            for key, row in sorted(probes.items()):
+                inv = ", ".join(f"{k}={v}" for k, v in row["invariants"])
+                print(f"{key}: {row['code_bytes']}B, {row['insn_count']} insns ({inv})", flush=True)
+            issues = require_invariants(probes)
+        elif args.compare:
             batches = collect(dict(zip(("base", "head"), args.compare)), scratch, toolchain, dump)
             # A PR can fix a hard violation in its base. Enforce contracts on
             # the checked revision, and surface any pre-existing violations.

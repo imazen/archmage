@@ -10,18 +10,10 @@ use magetypes::simd::backends::F64x2Backend;
 #[inline(always)]
 fn madd<T: F64x2Backend, const MODE: usize>(token: T, x: f64, y: f64, z: f64) -> f64 {
     if MODE == super::graph::NATIVE {
-        #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-        {
-            let _ = token;
-            return x.mul_add(y, z);
-        }
-        #[cfg(any(not(feature = "std"), target_arch = "wasm32"))]
-        {
-            use magetypes::simd::generic::f64x2 as V;
-            return V::splat_t(token, x)
-                .mul_add_relaxed(V::splat_t(token, y), V::splat_t(token, z))
-                .to_array()[0];
-        }
+        use magetypes::simd::generic::f64x2 as V;
+        return V::splat_t(token, x)
+            .mul_add_relaxed(V::splat_t(token, y), V::splat_t(token, z))
+            .to_array()[0];
     }
     let _ = token;
     #[cfg(feature = "std")]

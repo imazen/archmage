@@ -137,6 +137,8 @@ jobs:
         run: python3 xtask/magemath_codegen.py --self-test
       - name: Check the versioned codegen baseline
         run: python3 xtask/magemath_codegen.py --check-baseline
+      - name: Verify std Highp scalar and slice FMA lowering
+        run: python3 xtask/magemath_codegen.py --std-highp-fma
       - name: Compare optimized code against PR base
         if: github.event_name == 'pull_request'
         env:
