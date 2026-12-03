@@ -345,8 +345,6 @@ fn automatic_plan_matches_requested_runtime_context() {
             "v3" => matches!(plan, dispatch::Plan::V3(_)),
             #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
             "v4" => matches!(plan, dispatch::Plan::V4(_)),
-            #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-            "v4x" => matches!(plan, dispatch::Plan::V4x(_)),
             #[cfg(target_arch = "aarch64")]
             "neon" => matches!(plan, dispatch::Plan::Neon(_)),
             #[cfg(target_arch = "wasm32")]
@@ -849,35 +847,60 @@ fn avx512_selector_upgrades_and_falls_back_across_all_families() {
         crate::cbrtf::dispatch::Plan::V3(_)
     ));
 
-    // When V4x is available on the host, Execution::Upgrade + widen_v3 = true selects V4x.
-    if X64V4xToken::summon().is_some() {
+    // When V4 is available on the host, Execution::Upgrade + widen_v3 = true selects Plan::V4
+    // (even when V4x is also present; magemath does not dispatch a separate V4x backend).
+    if X64V4Token::summon().is_some() {
         assert!(matches!(
             super::dispatch::select(v3, Execution::Upgrade, true),
-            super::dispatch::Plan::V4x(_)
+            super::dispatch::Plan::V4(_)
         ));
         assert!(matches!(
             super::dispatch::select_relaxed(v3, Execution::Upgrade, true),
-            super::dispatch::Plan::V4x(_)
+            super::dispatch::Plan::V4(_)
         ));
         assert!(matches!(
             super::dispatch::select_highp(v3, Execution::Upgrade, true),
-            super::dispatch::Plan::V4x(_)
+            super::dispatch::Plan::V4(_)
         ));
         assert!(matches!(
             crate::expf::dispatch::select(v3, Execution::Upgrade, false, true),
-            crate::expf::dispatch::Plan::V4x(_)
+            crate::expf::dispatch::Plan::V4(_)
         ));
         assert!(matches!(
             crate::logf::dispatch::select(v3, Execution::Upgrade, false, true),
-            crate::logf::dispatch::Plan::V4x(_)
+            crate::logf::dispatch::Plan::V4(_)
         ));
         assert!(matches!(
             crate::cbrtf::dispatch::select(v3, Execution::Upgrade, true),
-            crate::cbrtf::dispatch::Plan::V4x(_)
+            crate::cbrtf::dispatch::Plan::V4(_)
         ));
     }
 
-    // Disabling V4x while keeping V4 active selects Plan::V4.
+    // Callers passing X64V4xToken directly also dispatch through Plan::V4.
+    if let Some(v4x) = X64V4xToken::summon() {
+        assert!(matches!(
+            super::dispatch::select(v4x, Execution::Caller, true),
+            super::dispatch::Plan::V4(_)
+        ));
+        assert!(matches!(
+            super::dispatch::select_highp(v4x, Execution::Caller, true),
+            super::dispatch::Plan::V4(_)
+        ));
+        assert!(matches!(
+            crate::expf::dispatch::select(v4x, Execution::Caller, false, true),
+            crate::expf::dispatch::Plan::V4(_)
+        ));
+        assert!(matches!(
+            crate::logf::dispatch::select(v4x, Execution::Caller, false, true),
+            crate::logf::dispatch::Plan::V4(_)
+        ));
+        assert!(matches!(
+            crate::cbrtf::dispatch::select(v4x, Execution::Caller, true),
+            crate::cbrtf::dispatch::Plan::V4(_)
+        ));
+    }
+
+    // Disabling V4x while keeping V4 active still selects Plan::V4.
     if X64V4xToken::dangerously_disable_token_process_wide(true).is_ok()
         && X64V4Token::summon().is_some()
     {
@@ -903,7 +926,7 @@ fn avx512_selector_upgrades_and_falls_back_across_all_families() {
         ));
     }
 
-    // Disabling V4 as well falls back cleanly to Plan::V3.
+    // Disabling V4 falls back cleanly to Plan::V3.
     if X64V4xToken::dangerously_disable_token_process_wide(true).is_ok()
         && X64V4Token::dangerously_disable_token_process_wide(true).is_ok()
     {

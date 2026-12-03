@@ -18,6 +18,8 @@ const fn map_err(err: LogfError) -> Log1pfError {
 pub(crate) struct Cfg<const CFG: u128>;
 
 impl<const CFG: u128> graph::Kernel for Cfg<CFG> {
+    const BACKEND: bool = Log1pfOptions::decode_const(CFG).is_backend();
+    const CALLER: bool = Log1pfOptions::decode_const(CFG).is_caller();
     const RANGED: bool = Log1pfOptions::decode_const(CFG).to_kernel_cfg().ranged;
     const ZERO: bool = Log1pfOptions::decode_const(CFG).to_kernel_cfg().zero;
     const SUBNORM: bool = Log1pfOptions::decode_const(CFG).to_kernel_cfg().subnorm;
@@ -36,57 +38,27 @@ impl<const CFG: u128> graph::Kernel for Cfg<CFG> {
 }
 
 macro_rules! vector {
-    ($run:ident, $profile:ident, $dispatch:ident, $float:ident, $bound:ident, $n:literal) => {
+    ($run:ident, $dispatch_token:ident, $float:ident, $bound:ident) => {
         #[inline(always)]
         pub(crate) fn $run<const CFG: u128, T: magetypes::simd::backends::$bound>(
             token: T,
             input: magetypes::simd::generic::$float<T>,
         ) -> Result<magetypes::simd::generic::$float<T>, Log1pfError> {
-            let opts = const {
-                let o = Log1pfOptions::decode_const(CFG);
-                o.validate();
-                o
-            };
-            let backend = opts.is_backend();
-            let caller = dispatch::select(token, Execution::Caller, backend, false);
-            let widen_v3 = $n == 16;
-            if matches!(caller, dispatch::Plan::Software) || (widen_v3 && !opts.is_caller()) {
-                if opts.is_caller() {
-                    return if backend {
-                        graph::$profile::<T, Cfg<CFG>, 3, { graph::NATIVE }>(token, input)
-                            .map_err(map_err)
-                    } else {
-                        graph::$profile::<T, Cfg<CFG>, 3, { graph::SOFTWARE }>(token, input)
-                            .map_err(map_err)
-                    };
-                }
-                let plan = dispatch::select(token, Execution::Upgrade, backend, widen_v3);
-                if !plan.same_tier(caller) || matches!(caller, dispatch::Plan::Software) {
-                    let arr = input.to_array();
-                    let result = if backend {
-                        dispatch::$dispatch::<Cfg<CFG>, 3, true>(plan, arr)
-                    } else {
-                        dispatch::$dispatch::<Cfg<CFG>, 3, false>(plan, arr)
-                    }
-                    .map_err(map_err)?;
-                    return Ok(magetypes::simd::generic::$float::from_array_t(
-                        token, result,
-                    ));
-                }
+            const {
+                Log1pfOptions::decode_const(CFG).validate();
             }
-            #[cfg(target_arch = "wasm32")]
-            if matches!(caller, dispatch::Plan::Wasm(_, false)) {
-                return graph::$profile::<T, Cfg<CFG>, 3, { graph::WASM_SOFTWARE }>(token, input)
-                    .map_err(map_err);
-            }
-            graph::$profile::<T, Cfg<CFG>, 3, { graph::NATIVE }>(token, input).map_err(map_err)
+            let result = dispatch::$dispatch_token::<Cfg<CFG>, 3, T>(token, input.to_array())
+                .map_err(map_err)?;
+            Ok(magetypes::simd::generic::$float::from_array_t(
+                token, result,
+            ))
         }
     };
 }
-vector!(run4, profile4, run4_const, f32x4, F32x4Convert, 4);
-vector!(run8, profile8, run8_const, f32x8, F32x8Convert, 8);
+vector!(run4, run4_token_const, f32x4, F32x4Convert);
+vector!(run8, run8_token_const, f32x8, F32x8Convert);
 #[cfg(feature = "w512")]
-vector!(run16, profile16, run16_const, f32x16, F32x16Convert, 16);
+vector!(run16, run16_token_const, f32x16, F32x16Convert);
 
 #[cfg_attr(debug_assertions, inline(never))]
 #[cfg_attr(not(debug_assertions), inline(always))]
@@ -212,29 +184,30 @@ impl<const CFG: u128> Log1pf<CFG> {
         token: T,
         x: f32,
     ) -> Result<f32, Log1pfError> {
-        let opts = const {
-            let opts = Log1pfOptions::decode_const(CFG);
-            opts.validate();
-            opts
-        };
-        let backend = opts.is_backend();
-        if token.as_scalar().is_some() {
-            let plan = if opts.is_caller() {
-                dispatch::Plan::Software
-            } else {
-                dispatch::select(token, Execution::Upgrade, backend, false)
-            };
-            return if backend {
-                dispatch::run1_const::<Cfg<CFG>, 3, true>(plan, x).map_err(map_err)
-            } else {
-                dispatch::run1_const::<Cfg<CFG>, 3, false>(plan, x).map_err(map_err)
-            };
+        const {
+            Log1pfOptions::decode_const(CFG).validate();
         }
-        run4::<CFG, T>(token, magetypes::simd::generic::f32x4::splat_t(token, x))
-            .map(|v| v.to_array()[0])
+        if const { crate::plan::token_tier::<T>() == crate::plan::TIER_SCALAR } {
+            if const { Log1pfOptions::decode_const(CFG).is_caller() } {
+                return if const { Log1pfOptions::decode_const(CFG).is_backend() } {
+                    graph::kernel1_with::<Cfg<CFG>, 3, { graph::NATIVE }>(x).map_err(map_err)
+                } else {
+                    graph::kernel1_with::<Cfg<CFG>, 3, { graph::SOFTWARE }>(x).map_err(map_err)
+                };
+            }
+            let plan = dispatch::select(
+                token,
+                Execution::Upgrade,
+                const { Log1pfOptions::decode_const(CFG).is_backend() },
+                false,
+            );
+            return dispatch::run1_const::<Cfg<CFG>, 3>(plan, x).map_err(map_err);
+        }
+        dispatch::run4_token_const::<Cfg<CFG>, 3, T>(token, [x; 4])
+            .map(|v| v[0])
             .map_err(|error| Log1pfError {
                 lane_mask: 1,
-                ..error
+                ..map_err(error)
             })
     }
 
@@ -309,27 +282,15 @@ impl<const CFG: u128> Log1pf<CFG> {
         src: &[f32],
         dst: &mut [f32],
     ) -> Result<(), SliceError<Log1pfErrorKind>> {
-        let opts = const {
-            let o = Log1pfOptions::decode_const(CFG);
-            o.validate();
-            o
-        };
+        const {
+            Log1pfOptions::decode_const(CFG).validate();
+        }
         assert_eq!(src.len(), dst.len(), "log1pf slice lengths differ");
-        let exec = if opts.is_caller() {
-            Execution::Caller
-        } else {
-            Execution::Upgrade
-        };
-        let backend = opts.is_backend();
-        let plan = dispatch::select(token, exec, backend, true);
-        let res = if backend {
-            dispatch::run_slice_const::<Cfg<CFG>, 3, true>(plan, src, dst)
-        } else {
-            dispatch::run_slice_const::<Cfg<CFG>, 3, false>(plan, src, dst)
-        };
-        res.map_err(|(base, e)| SliceError {
-            kind: Log1pfErrorKind::InvalidInput,
-            index: base + e.lane_mask.trailing_zeros().min(15) as usize,
+        dispatch::run_slice_token_const::<Cfg<CFG>, 3, _>(token, src, dst).map_err(|(base, e)| {
+            SliceError {
+                kind: Log1pfErrorKind::InvalidInput,
+                index: base + e.lane_mask.trailing_zeros().min(15) as usize,
+            }
         })
     }
 

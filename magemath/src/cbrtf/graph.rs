@@ -11,6 +11,8 @@ const CBRT_2_MANTISSA: i32 = 0x0021_4518;
 const CBRT_4_MANTISSA: i32 = 0x004b_2ff5;
 
 pub(super) trait Kernel: 'static {
+    const BACKEND: bool;
+    const CALLER: bool;
     const RANGED: bool;
     const IN_LO: f32;
     const IN_HI: f32;
@@ -152,23 +154,88 @@ impl CfgSource for RuntimeCfg {
 }
 
 #[cfg(not(debug_assertions))]
-struct ConstCfg<K: Kernel, const BACKEND: bool>(core::marker::PhantomData<K>);
+struct ConstCfg<K: Kernel>(core::marker::PhantomData<K>);
 
 #[cfg(not(debug_assertions))]
-impl<K: Kernel, const BACKEND: bool> Clone for ConstCfg<K, BACKEND> {
+impl<K: Kernel> Clone for ConstCfg<K> {
     #[inline(always)]
     fn clone(&self) -> Self {
         *self
     }
 }
 #[cfg(not(debug_assertions))]
-impl<K: Kernel, const BACKEND: bool> Copy for ConstCfg<K, BACKEND> {}
+impl<K: Kernel> Copy for ConstCfg<K> {}
 
 #[cfg(not(debug_assertions))]
-impl<K: Kernel, const BACKEND: bool> CfgSource for ConstCfg<K, BACKEND> {
+impl<K: Kernel> CfgSource for ConstCfg<K> {
     #[inline(always)]
     fn backend(self) -> bool {
-        BACKEND
+        K::BACKEND
+    }
+    #[inline(always)]
+    fn ranged(self) -> bool {
+        K::RANGED
+    }
+    #[inline(always)]
+    fn in_lo(self) -> f32 {
+        K::IN_LO
+    }
+    #[inline(always)]
+    fn in_hi(self) -> f32 {
+        K::IN_HI
+    }
+    #[inline(always)]
+    fn denorm_possible(self) -> bool {
+        K::DENORM_POSSIBLE
+    }
+    #[inline(always)]
+    fn scale_subnorm(self) -> bool {
+        K::SCALE_SUBNORM
+    }
+    #[inline(always)]
+    fn flush_sub(self) -> bool {
+        K::FLUSH_SUB
+    }
+    #[inline(always)]
+    fn full(self) -> bool {
+        K::FULL
+    }
+    #[inline(always)]
+    fn clamp_oob(self) -> bool {
+        K::CLAMP_OOB
+    }
+    #[inline(always)]
+    fn preserve_clamped_nan(self) -> bool {
+        K::PRESERVE_CLAMPED_NAN
+    }
+    #[inline(always)]
+    fn lowp(self) -> bool {
+        K::LOWP
+    }
+    #[inline(always)]
+    fn assume(self) -> bool {
+        K::ASSUME
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", not(debug_assertions)))]
+struct WasmSliceCfg<K: Kernel, const RELAXED: bool>(core::marker::PhantomData<K>);
+
+#[cfg(all(target_arch = "wasm32", not(debug_assertions)))]
+impl<K: Kernel, const RELAXED: bool> Clone for WasmSliceCfg<K, RELAXED> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+#[cfg(all(target_arch = "wasm32", not(debug_assertions)))]
+impl<K: Kernel, const RELAXED: bool> Copy for WasmSliceCfg<K, RELAXED> {}
+
+#[cfg(all(target_arch = "wasm32", not(debug_assertions)))]
+impl<K: Kernel, const RELAXED: bool> CfgSource for WasmSliceCfg<K, RELAXED> {
+    #[inline(always)]
+    fn backend(self) -> bool {
+        RELAXED
     }
     #[inline(always)]
     fn ranged(self) -> bool {
@@ -433,35 +500,16 @@ fn eval_dbg<V: F32Lanes>(
 }
 
 #[inline(always)]
-fn eval_profile<V: F32Lanes, K: Kernel, const BACKEND: bool>(
-    token: V::Token,
-    input: V,
-) -> Result<V, CbrtfError> {
+fn eval_profile<V: F32Lanes, K: Kernel>(token: V::Token, input: V) -> Result<V, CbrtfError> {
     #[cfg(debug_assertions)]
-    return eval_dbg(token, input, BACKEND, cfg_of::<K>());
+    return eval_dbg(token, input, K::BACKEND, cfg_of::<K>());
     #[cfg(not(debug_assertions))]
-    eval_cbrtf(
-        token,
-        input,
-        ConstCfg::<K, BACKEND>(core::marker::PhantomData),
-    )
+    eval_cbrtf(token, input, ConstCfg::<K>(core::marker::PhantomData))
 }
 
-macro_rules! kernel_entries {
-    ($profile:ident, $cfg_entry:ident, $const_entry:ident, $float:ident, $bound:ident, $lanes:literal) => {
-        #[inline(always)]
-        pub(super) fn $profile<
-            T: magetypes::simd::backends::$bound,
-            K: Kernel,
-            const BACKEND: bool,
-        >(
-            token: T,
-            input: magetypes::simd::generic::$float<T>,
-        ) -> Result<magetypes::simd::generic::$float<T>, CbrtfError> {
-            eval_profile::<_, K, BACKEND>(token, input)
-        }
-
-        #[archmage::attune(_*_t, +v4(cfg(avx512)), +v4x(cfg(avx512)))]
+macro_rules! narrow_kernel_entries {
+    ($cfg_entry:ident, $const_entry:ident, $float:ident, $lanes:literal) => {
+        #[archmage::attune(_*_t, -v4)]
         pub(super) fn $cfg_entry(
             token: Token,
             input: [f32; $lanes],
@@ -478,12 +526,12 @@ macro_rules! kernel_entries {
         }
 
         #[cfg(not(debug_assertions))]
-        #[archmage::attune(_*_t, +v4(cfg(avx512)), +v4x(cfg(avx512)))]
-        pub(super) fn $const_entry<K: Kernel, const BACKEND: bool>(
+        #[archmage::attune(_*_t, -v4)]
+        pub(super) fn $const_entry<K: Kernel>(
             token: Token,
             input: [f32; $lanes],
         ) -> Result<[f32; $lanes], CbrtfError> {
-            eval_profile::<_, K, BACKEND>(
+            eval_profile::<_, K>(
                 token,
                 magetypes::simd::generic::$float::from_array_t(token, input),
             )
@@ -492,17 +540,38 @@ macro_rules! kernel_entries {
     };
 }
 
-kernel_entries!(profile4, kernel4_cfg, kernel4_with, f32x4, F32x4Convert, 4);
-kernel_entries!(profile8, kernel8_cfg, kernel8_with, f32x8, F32x8Convert, 8);
+narrow_kernel_entries!(kernel4_cfg, kernel4_with, f32x4, 4);
+narrow_kernel_entries!(kernel8_cfg, kernel8_with, f32x8, 8);
+
 #[cfg(feature = "w512")]
-kernel_entries!(
-    profile16,
-    kernel16_cfg,
-    kernel16_with,
-    f32x16,
-    F32x16Convert,
-    16
-);
+#[archmage::attune(_*_t, +v4(cfg(avx512)))]
+pub(super) fn kernel16_cfg(
+    token: Token,
+    input: [f32; 16],
+    backend: bool,
+    cfg: KernelCfg,
+) -> Result<[f32; 16], CbrtfError> {
+    eval_dbg(
+        token,
+        magetypes::simd::generic::f32x16::from_array_t(token, input),
+        backend,
+        cfg,
+    )
+    .map(|result| result.to_array())
+}
+
+#[cfg(all(feature = "w512", not(debug_assertions)))]
+#[archmage::attune(_*_t, +v4(cfg(avx512)))]
+pub(super) fn kernel16_with<K: Kernel>(
+    token: Token,
+    input: [f32; 16],
+) -> Result<[f32; 16], CbrtfError> {
+    eval_profile::<_, K>(
+        token,
+        magetypes::simd::generic::f32x16::from_array_t(token, input),
+    )
+    .map(|result| result.to_array())
+}
 
 #[inline(always)]
 pub(super) fn kernel1_cfg(input: f32, backend: bool, cfg: KernelCfg) -> Result<f32, CbrtfError> {
@@ -518,11 +587,10 @@ pub(super) fn kernel1_cfg(input: f32, backend: bool, cfg: KernelCfg) -> Result<f
 }
 
 #[inline(always)]
-pub(super) fn kernel1_with<K: Kernel, const BACKEND: bool>(input: f32) -> Result<f32, CbrtfError> {
+pub(super) fn kernel1_with<K: Kernel>(input: f32) -> Result<f32, CbrtfError> {
     use crate::scalar1::ScalarF32;
     use archmage::ScalarToken;
-    eval_profile::<_, K, BACKEND>(ScalarToken, ScalarF32::splat_t(ScalarToken, input))
-        .map(|value| value.0)
+    eval_profile::<_, K>(ScalarToken, ScalarF32::splat_t(ScalarToken, input)).map(|value| value.0)
 }
 
 #[cfg_attr(debug_assertions, inline(never))]
@@ -541,12 +609,12 @@ pub(super) fn slice1_cfg_scalar(
 
 #[cfg(not(debug_assertions))]
 #[inline]
-pub(super) fn slice1_with_scalar<K: Kernel, const BACKEND: bool>(
+pub(super) fn slice1_with_scalar<K: Kernel>(
     src: &[f32],
     dst: &mut [f32],
 ) -> Result<(), (usize, CbrtfError)> {
     for (i, (&x, d)) in src.iter().zip(dst.iter_mut()).enumerate() {
-        *d = kernel1_with::<K, BACKEND>(x).map_err(|e| (i, e))?;
+        *d = kernel1_with::<K>(x).map_err(|e| (i, e))?;
     }
     Ok(())
 }
@@ -600,8 +668,8 @@ pub(super) fn slice4_cfg(
     Ok(())
 }
 
-/// 16-lane AVX-512 (`V4`/`V4x`) whole-slice kernel parameterized on `KernelCfg`.
-#[archmage::attune(_v4_t(cfg(avx512)), _v4x_t(cfg(avx512)))]
+/// 16-lane AVX-512 (`V4`) whole-slice kernel parameterized on `KernelCfg`.
+#[archmage::attune(_v4_t(cfg(avx512)))]
 pub(super) fn slice16_cfg(
     token: Token,
     src: &[f32],
@@ -629,7 +697,7 @@ pub(super) fn slice16_cfg(
 /// per chunk, and `tail[0]` padding.
 #[cfg(not(debug_assertions))]
 #[archmage::attune(_v3_t, _neon_t)]
-pub(super) fn slice8_with<K: Kernel, const BACKEND: bool>(
+pub(super) fn slice8_with<K: Kernel>(
     token: Token,
     src: &[f32],
     dst: &mut [f32],
@@ -638,12 +706,12 @@ pub(super) fn slice8_with<K: Kernel, const BACKEND: bool>(
     let (chunks, tail) = V::partition_slice_t(token, src);
     let (out_chunks, out_tail) = V::partition_slice_mut_t(token, dst);
     for (i, (s, d)) in chunks.iter().zip(out_chunks.iter_mut()).enumerate() {
-        eval_profile::<_, K, BACKEND>(token, V::load_t(token, s))
+        eval_profile::<_, K>(token, V::load_t(token, s))
             .map_err(|e| (i * 8, e))?
             .store(d);
     }
     if !tail.is_empty() {
-        eval_profile::<_, K, BACKEND>(token, V::load_padded_t(token, tail, tail[0]))
+        eval_profile::<_, K>(token, V::load_padded_t(token, tail, tail[0]))
             .map_err(|e| (chunks.len() * 8, e))?
             .store_prefix(out_tail);
     }
@@ -661,22 +729,30 @@ pub(super) fn slice4_with<K: Kernel, const RELAXED: bool>(
     let (chunks, tail) = V::partition_slice_t(token, src);
     let (out_chunks, out_tail) = V::partition_slice_mut_t(token, dst);
     for (i, (s, d)) in chunks.iter().zip(out_chunks.iter_mut()).enumerate() {
-        eval_profile::<_, K, RELAXED>(token, V::load_t(token, s))
-            .map_err(|e| (i * 4, e))?
-            .store(d);
+        eval_cbrtf(
+            token,
+            V::load_t(token, s),
+            WasmSliceCfg::<K, RELAXED>(core::marker::PhantomData),
+        )
+        .map_err(|e| (i * 4, e))?
+        .store(d);
     }
     if !tail.is_empty() {
-        eval_profile::<_, K, RELAXED>(token, V::load_padded_t(token, tail, tail[0]))
-            .map_err(|e| (chunks.len() * 4, e))?
-            .store_prefix(out_tail);
+        eval_cbrtf(
+            token,
+            V::load_padded_t(token, tail, tail[0]),
+            WasmSliceCfg::<K, RELAXED>(core::marker::PhantomData),
+        )
+        .map_err(|e| (chunks.len() * 4, e))?
+        .store_prefix(out_tail);
     }
     Ok(())
 }
 
-/// 16-lane AVX-512 (`V4`/`V4x`) whole-slice kernel (`zmm`).
+/// 16-lane AVX-512 (`V4`) whole-slice kernel (`zmm`).
 #[cfg(not(debug_assertions))]
-#[archmage::attune(_v4_t(cfg(avx512)), _v4x_t(cfg(avx512)))]
-pub(super) fn slice16_with<K: Kernel, const BACKEND: bool>(
+#[archmage::attune(_v4_t(cfg(avx512)))]
+pub(super) fn slice16_with<K: Kernel>(
     token: Token,
     src: &[f32],
     dst: &mut [f32],
@@ -685,12 +761,12 @@ pub(super) fn slice16_with<K: Kernel, const BACKEND: bool>(
     let (chunks, tail) = V::partition_slice_t(token, src);
     let (out_chunks, out_tail) = V::partition_slice_mut_t(token, dst);
     for (i, (s, d)) in chunks.iter().zip(out_chunks.iter_mut()).enumerate() {
-        eval_profile::<_, K, BACKEND>(token, V::load_t(token, s))
+        eval_profile::<_, K>(token, V::load_t(token, s))
             .map_err(|e| (i * 16, e))?
             .store(d);
     }
     if !tail.is_empty() {
-        eval_profile::<_, K, BACKEND>(token, V::load_padded_t(token, tail, tail[0]))
+        eval_profile::<_, K>(token, V::load_padded_t(token, tail, tail[0]))
             .map_err(|e| (chunks.len() * 16, e))?
             .store_prefix(out_tail);
     }
