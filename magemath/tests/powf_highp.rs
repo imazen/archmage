@@ -251,3 +251,154 @@ fn every_canonical_highp_encoding_reaches_the_same_graph() {
         (3, true, true),
     );
 }
+
+#[test]
+fn token_scalar_and_slice_tails_match_packed_and_oracle() {
+    const BOUNDED_CONST: u128 = PowfOptions::new()
+        .base_range(4.0, (1u64 << 51) as f32)
+        .const_exponent(2.4)
+        .highp()
+        .bit_exact()
+        .assume_in_bounds()
+        .caller()
+        .bits();
+
+    fn verify_token<
+        T: archmage::IntoConcreteToken
+            + magetypes::simd::backends::F32x4Convert
+            + magetypes::simd::backends::F32x8Convert
+            + Copy,
+    >(
+        token: T,
+    ) {
+        use magetypes::simd::generic::{f32x4, f32x8};
+
+        // 1. Full domain (including subnormals, overflow, underflow, ±0, negative, ±Inf, NaN):
+        //    scalar_with_token must be bit-identical to the oracle and packed vectors.
+        for &[xb, nb, expected] in fixtures::CASES {
+            let x = f32::from_bits(xb);
+            let n = f32::from_bits(nb);
+            let scalar = Powf::<CALLER_FULL>::scalar_with_token(token, x, n).unwrap();
+            equal(scalar, expected);
+            let packed4 = Powf::<CALLER_FULL>::simd(f32x4::splat_t(token, x), n)
+                .unwrap()
+                .to_array();
+            let packed8 = Powf::<CALLER_FULL>::simd(f32x8::splat_t(token, x), n)
+                .unwrap()
+                .to_array();
+            if !scalar.is_nan() {
+                assert_eq!(scalar.to_bits(), packed4[0].to_bits());
+                assert_eq!(scalar.to_bits(), packed8[0].to_bits());
+            } else {
+                assert!(packed4[0].is_nan() && packed8[0].is_nan());
+            }
+        }
+
+        // 2. Slice lengths 0..=17 exercise packed chunks plus every remainder tail length (1..7),
+        //    mixing normal, subnormal, overflow, underflow, zero, negative, Inf, and NaN inputs.
+        let mut cases = fixtures::CASES.to_vec();
+        cases.sort_by_key(|r| r[1]);
+        let mut start = 0;
+        while start < cases.len() {
+            let nb = cases[start][1];
+            let mut end = start + 1;
+            while end < cases.len() && cases[end][1] == nb {
+                end += 1;
+            }
+            let group = &cases[start..end];
+            let n = f32::from_bits(nb);
+            let max_len = group.len().min(17);
+            for len in 0..=max_len {
+                let src: Vec<f32> = group[..len].iter().map(|r| f32::from_bits(r[0])).collect();
+                let mut dst = vec![f32::NAN; len];
+                Powf::<CALLER_FULL>::slice_with_token(token, &src, &mut dst, n).unwrap();
+                for (i, &actual) in dst.iter().enumerate() {
+                    equal(actual, group[i][2]);
+                }
+            }
+            start = end;
+        }
+
+        // 3. Bounded const-exponent Highp (Issue #243): scalar_const_with_token,
+        //    simd_const, and slice_const_with_token (chunks + remainder tails)
+        //    must be bit-identical to ScalarToken.
+        let bounded_inputs: [f32; 17] = [
+            4.0,
+            4.000_000_5,
+            5.5,
+            8.0,
+            15.999_999,
+            16.0,
+            23.75,
+            64.125,
+            255.0,
+            1024.5,
+            65_536.0,
+            1.0e6,
+            1.0e9,
+            1.0e12,
+            1.0e14,
+            ((1u64 << 50) as f32) * 1.5,
+            (1u64 << 51) as f32,
+        ];
+        let oracle: Vec<f32> = bounded_inputs
+            .iter()
+            .map(|&x| {
+                Powf::<BOUNDED_CONST>::scalar_const_with_token(archmage::ScalarToken, x).unwrap()
+            })
+            .collect();
+        for (&x, &ref_y) in bounded_inputs.iter().zip(&oracle) {
+            let y = Powf::<BOUNDED_CONST>::scalar_const_with_token(token, x).unwrap();
+            assert_eq!(
+                y.to_bits(),
+                ref_y.to_bits(),
+                "scalar_const_with_token at {x}"
+            );
+        }
+        let packed8 = Powf::<BOUNDED_CONST>::simd_const(f32x8::from_array_t(
+            token,
+            core::array::from_fn::<f32, 8, _>(|i| bounded_inputs[i]),
+        ))
+        .unwrap()
+        .to_array();
+        for i in 0..8 {
+            assert_eq!(packed8[i].to_bits(), oracle[i].to_bits());
+        }
+        for len in 0..=bounded_inputs.len() {
+            let mut dst = vec![f32::NAN; len];
+            Powf::<BOUNDED_CONST>::slice_const_with_token(token, &bounded_inputs[..len], &mut dst)
+                .unwrap();
+            for i in 0..len {
+                assert_eq!(
+                    dst[i].to_bits(),
+                    oracle[i].to_bits(),
+                    "slice_const_with_token len={len} idx={i} x={}",
+                    bounded_inputs[i]
+                );
+            }
+        }
+    }
+
+    verify_token(archmage::ScalarToken);
+    #[cfg(target_arch = "x86_64")]
+    if let Some(t) = <archmage::X64V3Token as archmage::SimdToken>::summon() {
+        verify_token(t);
+        #[archmage::attune(wrap)]
+        fn verify_in_v3(token: archmage::X64V3Token) {
+            verify_token(token);
+        }
+        verify_in_v3(t);
+    }
+    #[cfg(all(target_arch = "x86_64", feature = "avx512"))]
+    if let Some(t) = <archmage::X64V4Token as archmage::SimdToken>::summon() {
+        verify_token(t);
+    }
+    #[cfg(target_arch = "aarch64")]
+    if let Some(t) = <archmage::NeonToken as archmage::SimdToken>::summon() {
+        verify_token(t);
+    }
+    #[cfg(target_arch = "wasm32")]
+    if let Some(t) = <archmage::Wasm128Token as archmage::SimdToken>::summon() {
+        verify_token(t);
+    }
+}
