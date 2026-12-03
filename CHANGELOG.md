@@ -1,5 +1,7 @@
 # Changelog
 
+[![commits since latest release](https://img.shields.io/github/commits-since/imazen/archmage/latest?style=flat-square)](https://github.com/imazen/archmage/releases)
+
 Stable `0.9.31` includes both published betas and the follow-up fixes below.
 The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 `0.9.31-beta.2` entries changes since `0.9.31-beta.1`. The earlier
