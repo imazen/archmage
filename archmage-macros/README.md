@@ -14,8 +14,9 @@ magetypes crate supplies the vector operations.
 
 Start with the [unified macro guide](https://github.com/imazen/archmage/blob/main/docs/ATTUNE.md),
 the [complete SIMD call chain](https://imazen.github.io/archmage/archmage/getting-started/first-simd/),
+[portable helpers (`#[attune(_*)]` + `attuned!`)](https://imazen.github.io/archmage/attunement/helpers/),
 and [type and const generics](https://imazen.github.io/archmage/magetypes/dispatch/types-and-dispatch/).
-For internal feature-enabled helpers, use `#[attune(v3)]` and `X64V3Token::from_context()`: see [feature-enabled helpers and from_context()](https://imazen.github.io/archmage/archmage/concepts/rite/).
+For single-ISA helpers called exclusively from matching V3 code, use `#[attune(v3)]` and `X64V3Token::from_context()`: see [feature-enabled helpers and from_context()](https://imazen.github.io/archmage/archmage/concepts/rite/).
 
 Macro expansion tests, compile-fail tests, and optimized-code comparisons cover
 different obligations. See the [testing guide](https://imazen.github.io/archmage/archmage/testing/dispatch-testing/).
@@ -24,7 +25,7 @@ different obligations. See the [testing guide](https://imazen.github.io/archmage
 
 Earlier attributes (`#[arcane]`, `#[rite]`, `#[magetypes]`, `#[autoversion]`,
 `incant!`) are superseded by `#[attune]`, `attuned!`, and `reattune!` and
-queued for deprecation in the next release (they remain warning-free in 0.9.33).
+queued for deprecation in a later 0.9.x release (they remain warning-free in 0.9.34-beta.1).
 Use matching `archmage` and `archmage-macros` versions; the exact dependency
 pin keeps generated code and runtime APIs paired.
 

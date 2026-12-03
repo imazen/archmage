@@ -1,6 +1,6 @@
 # magetypes
 
-[Guide](https://imazen.github.io/archmage/) · [Intrinsics browser](https://imazen.github.io/archmage/intrinsics/) · [Archmage API](https://docs.rs/archmage/latest/archmage/) · [Magetypes API](https://docs.rs/magetypes/latest/magetypes/) · [Magemath API](https://docs.rs/magemath/latest/magemath/)
+[Guide](https://imazen.github.io/archmage/) · [Intrinsics browser](https://imazen.github.io/archmage/intrinsics/) · [Changelog](https://github.com/imazen/archmage/blob/main/CHANGELOG.md) · [Archmage API](https://docs.rs/archmage/latest/archmage/) · [Magetypes API](https://docs.rs/magetypes/latest/magetypes/) · [Magemath API](https://docs.rs/magemath/latest/magemath/)
 
 magetypes provides SIMD vector types with ordinary Rust operators: `f32x8`,
 `i32x4`, `u8x16` and the rest of the 128-, 256- and 512-bit float and integer
@@ -12,21 +12,24 @@ token proving its CPU features, so using it takes no `unsafe` in your code.
 
 ## Quick start
 
+Use matching versions of `magetypes` and `archmage` so their tokens come from the same `archmage` package (beta prereleases need exact `=` pins):
+
 ```toml
 [dependencies]
-magetypes = "=0.9.33"
-archmage  = "=0.9.33"   # the macros and tokens
+magetypes = "=0.9.34-beta.1"
+archmage  = "=0.9.34-beta.1"   # the macros and tokens
 ```
 
 Multiply a buffer by a factor, using AVX2, NEON or WASM SIMD where available:
 
 ```rust
+#![forbid(unsafe_code)]
 use archmage::prelude::*;
 
 #[attune(_*_t, define(f32x8))]
 fn scale_plane_impl(token: Token, plane: &mut [f32], factor: f32) {
-    // `define(f32x8)` makes `f32x8` mean `f32x8<X64V3Token>` in `_v3_t`,
-    // `f32x8<NeonToken>` in `_neon_t`, and so on. `Token` is replaced too.
+    // `define(f32x8)` specializes `f32x8` as `f32x8<X64V3Token>` in `_v3_t`,
+    // `f32x8<NeonToken>` in `_neon_t`, and so on (in both body and helper signatures).
     let factor_v = f32x8::splat_t(token, factor);
     let (chunks, tail) = f32x8::partition_slice_mut_t(token, plane);
     for chunk in chunks {
@@ -47,41 +50,36 @@ assert_eq!(plane, [1.0; 11]);
 - `#[attune(_*_t, define(f32x8))]` compiles `scale_plane_impl` once per
   default portable tier (`scale_plane_impl_v3_t`, `_neon_t`, `_wasm128_t`,
   `_scalar_t`). List several vector types as `define(f32x8, u8x16, i16x8)`.
+  For a single-function entry point without a separate wrapper, use
+  `#[attune(dispatch, define(f32x8))]` with `let token = Token::from_context();`.
 - `attuned!(scale_plane_impl(plane, factor))` calls `summon()` for each tier,
   best first, and falls back to scalar. Dispatch once around your loop, as
-  here, not inside it.
+  here, not inside it. On WASM, `Wasm128Token::summon()` reflects
+  `-Ctarget-feature=+simd128` at compile time; engines without SIMD128 need a
+  separate scalar build.
 - Constructors ending in `_t` take the token as their first argument.
 
-`0.9.33` is the matching release for `archmage = "=0.9.33"`:
-it adds `f32x16` block/transpose/packed-RGB ops, `X64V3VnniToken` V3
-delegation, checked integer/half/recip/rsqrt numerics (`magetypes::numerics`),
-unified hardware `no_std` scalar sqrt/rounding/extrema, `ScalarToken` codegen
-and panic-path reductions, and NEON 128-bit `ldp`/`stp` wide I/O while
-preserving existing vector and `_t(token, ...)` constructor signatures.
-Configurable domain-checked `powf`/`expf`/`logf`/`cbrtf` with matching scalar
-tail helpers live in
-[Magemath](https://github.com/imazen/archmage/tree/main/magemath). Unified
+Don't write per-tier wrappers around a `#[attune(_*_t)]` kernel: the macro
+already generates them. Configurable domain-checked
+`powf`/`expf`/`logf`/`cbrtf` with matching scalar tail helpers live in
+[Magemath](https://github.com/imazen/archmage/tree/main/magemath); unified
 macros (`#[attune]`, `attuned!`, `reattune!`) are documented in the
 [unified macro guide](https://github.com/imazen/archmage/blob/main/docs/ATTUNE.md).
 
-Don't write per-tier wrappers around a `#[attune(_*_t)]` kernel: the macro
-already generates them.
-
 The kernel is adapted from `zenfilters`;
 [Reusable generic kernels](https://imazen.github.io/archmage/magetypes/examples/generic-kernels/)
-links the production source. If you are upgrading, 0.9.30 deprecates the older
-constructor names (`splat`, `load`, …) ahead of a planned 0.10 change: the
-[migration guide](https://github.com/imazen/archmage/blob/main/docs/TOKEN-CONSTRUCTOR-MIGRATION.md)
-has the mapping.
+links the production source. Upgrading from older constructor names (`splat`,
+`load`, …)? See the
+[token constructor migration guide](https://github.com/imazen/archmage/blob/main/docs/TOKEN-CONSTRUCTOR-MIGRATION.md).
 
 ### Imports
 
 | You want | Import |
 |---|---|
 | The macros and tokens (`#[attune]`, `attuned!`, `X64V3Token`, …) | `use archmage::prelude::*;` |
-| Vectors inside a `#[attune(..., define(f32x8))]` body | Nothing extra: `define(f32x8)` supplies them |
+| Vectors inside a `#[attune(..., define(f32x8))]` body or `_*` / `_*_t` helper signature | Nothing extra: `define(f32x8)` supplies them |
 | Vectors for a token you name, as in [`f32x8::<X64V3Token>`](https://docs.rs/magetypes/latest/magetypes/simd/generic/struct.f32x8.html) | `use magetypes::prelude::*;` |
-| The platform's own `f32x8` | `use magetypes::simd::f32x8;`, an alias for `f32x8<X64V3Token>` on x86-64, `f32x8<NeonToken>` on AArch64 and `f32x8<Wasm128Token>` on WASM |
+| Platform-specific concrete alias (e.g. `f32x8<X64V3Token>` on x86-64; does not accept `X64V4Token`) | `use magetypes::simd::f32x8;` (prefer `define(f32x8)` or `generic::f32x8<T>` in portable code) |
 
 The vector types live under `magetypes::simd`; there are none at the crate root.
 
@@ -93,17 +91,18 @@ chunks and a tail. You need no aligned allocator and no padding.
 
 ### Scalar tails
 
-Plain Rust operators and `core` methods (`+ - * / -`, `.abs()`, `.min()`,
-`.max()`, `as i32`) work in `#![no_std]` and already match
-`magetypes` portable vector semantics. Reach for `magetypes::scalar` only where
+Plain Rust arithmetic (`+ - * / -`, `.abs()`) works in `#![no_std]` and matches
+`magetypes` portable vector semantics. Reach for `magetypes::scalar` where
 `core` 1.89 omits an operation (`minimum_f32` / `maximum_f32`, `#![no_std]`
 `round_f32` ties-to-even / `floor_f32` / `ceil_f32` / `sqrt_f32`,
-`mul_add_fused_f32`) or for token-matched single-instruction primitives
-(`min_fast_f32`, `max_fast_f32`, `clamp_f32`, `mul_add_relaxed_f32`,
-`to_i32_fast`, `to_i32`). Vector `clamp` is `max_fast` then `min_fast`: a quiet
-`NaN` lane becomes `lo` on x86, NEON, strict WASM, and `ScalarToken` (signalling
-`NaN` and WASM `relaxed-simd` `NaN` lanes are unspecified per backend) and it
-never panics, so its tail is `scalar::clamp_f32`, not `f32::clamp`:
+`mul_add_fused_f32`) or whenever the vector loop uses token-matched fast
+primitives (`min_fast_f32`, `max_fast_f32`, `clamp_f32`, `mul_add_relaxed_f32`,
+`to_i32_fast`, `to_i32`) — plain `f32::min`/`max`, `as i32`, or `a * b + c` do
+not match those fast vector methods across NaNs, overflows, or fused rounding.
+Vector `clamp` is `max_fast` then `min_fast`: a quiet `NaN` lane becomes `lo` on
+x86, NEON, strict WASM, and `ScalarToken` (signalling `NaN` and WASM
+`relaxed-simd` `NaN` lanes are unspecified per backend) and it never panics, so
+its tail is `scalar::clamp_f32`, not `f32::clamp`:
 
 ```rust
 use archmage::prelude::*;
@@ -168,8 +167,8 @@ assert_eq!(dst, [3.0, 5.0, 7.0]);
 - 30 vector types: `f32`, `f64`, and signed and unsigned 8- to 64-bit integers,
   at 128, 256 and 512 bits (`f32x4` through `u64x8`).
 - Arithmetic and bitwise operators (`/` on float vectors only), comparisons and
-  `blend`, `min`, `max`, `abs`, rounding, `sqrt`, `mul_add`, and reductions such
-  as `reduce_add`.
+  `blend`, `min`, `max`, `abs`, rounding, `sqrt`, `mul_add_fused`/`mul_add_relaxed`,
+  and reductions such as `reduce_add`.
 - Reciprocals and transcendentals (`exp2`, `exp`, `ln`, `log2`, `log10`, `pow`,
   `cbrt`) in documented precision tiers.
 - Conversions between float and integer lanes, widening and narrowing, f16, and
@@ -192,8 +191,10 @@ Name your own functions the same way:
 
 - Leave `v3` out and write `scale_plane_impl_v3_t` by hand, and `attuned!`
   still finds it in the same family.
-- Inside an annotated feature body, `attuned!(helper(…), [_v3, _scalar])`
-  calls direct `_v3` helpers with no runtime probe and no token check.
+- Inside an annotated feature body, `attuned!(helper(…))` calls direct `_<tier>`
+  helpers (`#[attune(_*)]`) with no runtime probe and no token check. If the
+  helper only generated `_t` proof wrappers (`#[attune(_*_t)]`), use `[_v3_t, …]`
+  or add `_*` (`#[attune(_*, _*_t)]`).
 - The suffix shows, at every call site, which CPU features a function needs.
 
 ## Which `#[attune]` form
@@ -202,15 +203,22 @@ The macros come from archmage:
 
 | You want | Write | Call it |
 |---|---|---|
-| One kernel with vector types, for every CPU | `#[attune(_*_t, define(f32x8))]` on `fn kernel(token: Token, …)` | `attuned!(kernel(…))` (or explicit tier list) |
-| A plain loop the compiler vectorizes for each tier | `#[attune(dispatch)]` on `fn sum(data: &[f32]) -> f32` | `sum(data)` (macro writes the dispatcher) |
-| The intrinsics of one instruction set | `#[attune(import_intrinsics)]` on `fn kernel_v3_t(token: X64V3Token, …)` (or `#[attune(wrap)]`) | `attuned!(kernel(…), [_v3, _scalar])` |
-| A helper called inside SIMD code | `#[attune(v3)]` on `fn helper(…)` | `helper(…)` from a context covering `v3` |
-| An algorithm shared across widths/backends | [A generic helper](https://imazen.github.io/archmage/magetypes/examples/generic-kernels/): `#[inline(always)] fn helper<T: F32x8Backend>(token: T, …)` | `helper(token, …)` from a `#[attune]` kernel |
+| One portable vector kernel (no wrapper boilerplate) | `#[attune(dispatch, define(f32x8))]` on `fn kernel(data: &mut [f32])` with `let token = Token::from_context();` | `kernel(data)` |
+| Vector family with explicit proof entry points | `#[attune(_*_t, define(f32x8))]` on `fn kernel(token: Token, …)` | `attuned!(kernel(…))` (or explicit tier list) |
+| Plain elementwise loop the compiler vectorizes per tier | `#[attune(dispatch)]` on `fn scale(data: &mut [f32], k: f32)` | `scale(data, k)` |
+| Intrinsics of one instruction set | `#[attune(wrap, import_intrinsics)]` (or `_v3_t` suffix) on `fn kernel_v3_t(token: X64V3Token, …)` | `attuned!(kernel(…), [_v3, _scalar])` |
+| Portable helper called inside an `#[attune]` family | [`#[attune(_*, define(f32x8))]`](https://imazen.github.io/archmage/attunement/helpers/) on `fn helper(v: f32x8) -> f32x8` | `attuned!(helper(v))` inside the family |
+| Single-ISA helper called only inside V3 code | `#[attune(v3)]` on `fn helper(…)` | `helper(…)` from a V3-only body |
+| Algorithm shared across widths/backends | [A generic helper](https://imazen.github.io/archmage/magetypes/examples/generic-kernels/): `#[inline(always)] fn helper<T: F32x8Backend>(token: T, …)` | `helper(token, …)` from a `#[attune]` kernel |
+
+**`#[cfg]` rule:** never put `#[cfg(target_arch = ...)]` or `target_feature = "sse2"`
+on `#[attune]` definitions or `use archmage::prelude::*` — `#[attune]` gates its
+own outputs automatically (and accepts `cfg(avx512)` directly inside `#[attune]`).
 
 Earlier attributes (`#[magetypes]`, `#[arcane]`, `#[rite]`, `#[autoversion]`,
 `incant!`) are superseded by `#[attune]` and `attuned!` and queued for
-deprecation in the next release; see [docs/ATTUNE.md](https://github.com/imazen/archmage/blob/main/docs/ATTUNE.md)
+deprecation in a later 0.9.x release (warning-free in `0.9.34-beta.1`); see
+[docs/ATTUNE.md](https://github.com/imazen/archmage/blob/main/docs/ATTUNE.md)
 for the mapping.
 [Types and dispatch](https://imazen.github.io/archmage/magetypes/dispatch/types-and-dispatch/)
 covers kernels that are also generic over a pixel type or a constant.
@@ -223,24 +231,30 @@ covers kernels that are also generic over a pixel type or a constant.
 | `w512` | on | The 512-bit vector types. They run as narrower vectors where native AVX-512 is not in use. |
 | `avx512` | off | Native AVX-512 vectors. Implies `w512` and `archmage/avx512`. |
 
-For `no_std + alloc`, set `default-features = false` on both crates.
+For `no_std + alloc`, set `default-features = false` on both crates — note that
+this also turns off `w512`, so re-enable `features = ["w512"]` on `magetypes` if
+your code uses 512-bit types such as `f32x16`.
 [Installation](https://imazen.github.io/archmage/archmage/getting-started/installation/)
-has the full setup.
+has the full `no_std` and WASM `-Ctarget-feature=+simd128` setup.
 
 ### AVX-512
 
 AVX-512 is opt-in from your own crate. Give it an `avx512` feature that
-forwards to both crates:
+forwards to both crates (if your crate lacks an `avx512` feature, `+v4(cfg(avx512))`
+silently omits the V4 arm with only an `unexpected_cfgs` warning):
 
 ```toml
 [features]
 avx512 = ["archmage/avx512", "magetypes/avx512"]
 ```
 
-Then write the kernel with a 512-bit type and opt in `+v4(cfg(avx512))` (or
-keep 8 lanes on V3/NEON/WASM via a per-tier width split):
+Then write the kernel with a 512-bit type (requires `magetypes/w512`, enabled by
+default) and opt in `+v4(cfg(avx512))`. Use `#[attune(dispatch, +v4(cfg(avx512)), define(f32x16))]`
+when you want a single-function dispatcher with no repeated call-site list, or
+`_*_t` + `attuned!` when you need explicit proof wrappers or a per-tier width split:
 
 ```rust
+#![forbid(unsafe_code)]
 use archmage::prelude::*;
 
 #[attune(_*_t, +v4(cfg(avx512)), define(f32x16))]
@@ -319,10 +333,10 @@ has the details.
 - Transcendentals are approximations with documented error:
   [Transcendentals](https://imazen.github.io/archmage/magetypes/math/transcendentals/)
   gives each function's domain and precision.
-- Some floating-point results differ between backends. `mul_add_relaxed`
-  rounds once where the hardware fuses (x86 v3/v4, NEON) and twice on the scalar
-  backend and strict WASM; `mul_add_fused` rounds once everywhere, in software
-  where needed. `mul_add` is deprecated and becomes the fused form in 0.11. [ISA quirks and fixups](https://imazen.github.io/archmage/magetypes/isa-quirks/)
+- Some floating-point results differ between backends. `mul_add_fused` rounds
+  once everywhere (using software FMA where needed); `mul_add_relaxed` rounds
+  once where hardware fuses (x86 v3/v4, NEON), twice on scalar and strict WASM,
+  and is engine-dependent on WASM `relaxed-simd`. [ISA quirks and fixups](https://imazen.github.io/archmage/magetypes/isa-quirks/)
   lists every difference.
 
 ## License

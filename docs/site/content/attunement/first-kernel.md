@@ -12,11 +12,11 @@ same dispatcher role; generated variant names and visibility differ.
 
 ## Install
 
-This guide uses the stable 0.9.33 API:
+This guide uses the 0.9.34-beta.1 API:
 
 ```toml
 [dependencies]
-archmage = "=0.9.33"
+archmage = "=0.9.34-beta.1"
 ```
 
 ## Write and call a kernel
