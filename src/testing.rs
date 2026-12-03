@@ -41,7 +41,7 @@
 //! module features; testing only suppresses selection, preserving module load
 //! requirements and the validity of previously obtained proof tokens.
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::CompileTimeGuaranteedError;
 
@@ -83,9 +83,7 @@ pub struct TokenTestGuard {
 impl Drop for TokenTestGuard {
     fn drop(&mut self) {
         // Clear ownership before releasing the main mutex.
-        if let Ok(mut owner) = OWNER_THREAD.lock() {
-            *owner = None;
-        }
+        *OWNER_THREAD.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 }
 
@@ -106,21 +104,18 @@ pub fn lock_token_testing() -> TokenTestGuard {
     let current = std::thread::current().id();
 
     // Check for same-thread reentrance (programming error).
-    if let Ok(owner) = OWNER_THREAD.lock() {
-        assert!(
-            *owner != Some(current),
-            "lock_token_testing: already held by the current thread"
-        );
-    }
+    let owner = *OWNER_THREAD.lock().unwrap_or_else(PoisonError::into_inner);
+    assert!(
+        owner != Some(current),
+        "lock_token_testing: already held by the current thread"
+    );
 
     let guard = TOKEN_PERMUTATION_MUTEX
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(PoisonError::into_inner);
 
     // Record ownership for reentrance detection.
-    if let Ok(mut owner) = OWNER_THREAD.lock() {
-        *owner = Some(current);
-    }
+    *OWNER_THREAD.lock().unwrap_or_else(PoisonError::into_inner) = Some(current);
 
     TokenTestGuard { _inner: guard }
 }
@@ -328,34 +323,9 @@ pub fn for_each_token_permutation(
 ) -> PermutationReport {
     // If the current thread already holds the lock (via lock_token_testing),
     // skip locking to avoid deadlock. Otherwise acquire it.
-    let already_held = OWNER_THREAD
-        .lock()
-        .ok()
-        .is_some_and(|owner| *owner == Some(std::thread::current().id()));
-    let _guard = if already_held {
-        None
-    } else {
-        let g = TOKEN_PERMUTATION_MUTEX
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if let Ok(mut owner) = OWNER_THREAD.lock() {
-            *owner = Some(std::thread::current().id());
-        }
-        Some(g)
-    };
-    // When we acquired the lock ourselves, clear ownership on drop.
-    // (If the caller holds it via lock_token_testing, they own cleanup.)
-    struct ClearOwnerOnDrop(bool);
-    impl Drop for ClearOwnerOnDrop {
-        fn drop(&mut self) {
-            if self.0
-                && let Ok(mut owner) = OWNER_THREAD.lock()
-            {
-                *owner = None;
-            }
-        }
-    }
-    let _clear_owner = ClearOwnerOnDrop(!already_held && _guard.is_some());
+    let already_held = *OWNER_THREAD.lock().unwrap_or_else(PoisonError::into_inner)
+        == Some(std::thread::current().id());
+    let _guard = (!already_held).then(lock_token_testing);
 
     let slots = build_token_slots();
 
@@ -439,5 +409,22 @@ pub fn for_each_token_permutation(
     PermutationReport {
         warnings,
         permutations_run,
+    }
+}
+
+#[cfg(all(test, panic = "unwind"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recursive_lock_refusal_preserves_owner_for_permutations() {
+        let _guard = lock_token_testing();
+        assert!(std::panic::catch_unwind(lock_token_testing).is_err());
+        assert!(!OWNER_THREAD.is_poisoned());
+
+        let mut calls = 0;
+        let report = for_each_token_permutation(CompileTimePolicy::Warn, |_| calls += 1);
+        assert!(calls > 0);
+        assert_eq!(report.permutations_run, calls);
     }
 }
