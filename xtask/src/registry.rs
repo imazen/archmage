@@ -531,16 +531,16 @@ mod tests {
         let v3 = registry
             .find_token("X64V3Token")
             .expect("X64V3Token not found");
-        assert!(v3.features.contains(&"avx2".to_string()));
-        assert!(v3.features.contains(&"fma".to_string()));
-        assert!(v3.features.contains(&"f16c".to_string()));
-        assert!(v3.features.contains(&"lzcnt".to_string()));
+        assert!(v3.features.iter().any(|f| f == "avx2"));
+        assert!(v3.features.iter().any(|f| f == "fma"));
+        assert!(v3.features.iter().any(|f| f == "f16c"));
+        assert!(v3.features.iter().any(|f| f == "lzcnt"));
         assert_eq!(v3.features.len(), 16); // sse, sse2, + v2 (5+cmpxchg16b) + v3 (avx2, fma, bmi1, bmi2, f16c, lzcnt, movbe, avx)
 
         let v3_gfni_crypto = registry
             .find_token("X64V3GfniCryptoToken")
             .expect("X64V3GfniCryptoToken not found");
-        assert!(v3_gfni_crypto.features.contains(&"gfni".to_string()));
+        assert!(v3_gfni_crypto.features.iter().any(|f| f == "gfni"));
         assert_eq!(
             v3_gfni_crypto.parents,
             vec!["X64V3CryptoToken"],
@@ -550,9 +550,9 @@ mod tests {
         let v3_vnni = registry
             .find_token("X64V3VnniToken")
             .expect("X64V3VnniToken not found");
-        assert!(v3_vnni.features.contains(&"avxvnni".to_string()));
-        assert!(v3_vnni.features.contains(&"adx".to_string()));
-        assert!(v3_vnni.features.contains(&"sha".to_string()));
+        assert!(v3_vnni.features.iter().any(|f| f == "avxvnni"));
+        assert!(v3_vnni.features.iter().any(|f| f == "adx"));
+        assert!(v3_vnni.features.iter().any(|f| f == "sha"));
         assert_eq!(
             v3_vnni.parents,
             vec!["X64V3GfniCryptoToken"],
@@ -563,8 +563,8 @@ mod tests {
         let v4x = registry
             .find_token("X64V4xToken")
             .expect("X64V4xToken not found");
-        assert!(!v4x.features.contains(&"adx".to_string()));
-        assert!(!v4x.features.contains(&"sha".to_string()));
+        assert!(!v4x.features.iter().any(|f| f == "adx"));
+        assert!(!v4x.features.iter().any(|f| f == "sha"));
 
         // Spot-check aliases
         assert!(registry.find_token("Desktop64").is_some());
