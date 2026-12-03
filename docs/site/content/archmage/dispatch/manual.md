@@ -27,7 +27,7 @@ fn gain_impl(token: Token, plane: &mut [f32], gain: f32) {
 }
 
 pub fn apply_gain(plane: &mut [f32], gain: f32) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
     if let Some(t) = X64V3Token::summon() {
         return gain_impl_v3_t(t, plane, gain);
     }
@@ -47,7 +47,9 @@ assert_eq!(plane, [1.0; 11]);
 ```
 
 `stub` has been removed and is rejected by the macro parser. Use `attuned!`
-or explicit call-site guards; do not resurrect unreachable stubs as fallback code.
+or explicit call-site guards (`all(target_arch = "x86_64", target_feature = "sse2")`
+on x86-64 so soft-float targets without SSE2 also compile); do not resurrect
+unreachable stubs as fallback code.
 
 Do not add a second detection cache or a cached enum solely to avoid `summon()`:
 token detection already caches where appropriate. A caller-owned token can

@@ -1,70 +1,21 @@
 # magemath [![CI](https://img.shields.io/github/actions/workflow/status/imazen/archmage/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/archmage/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/magemath?style=flat-square)](https://crates.io/crates/magemath) [![lib.rs](https://img.shields.io/crates/v/magemath?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/magemath) [![docs.rs](https://img.shields.io/docsrs/magemath?style=flat-square)](https://docs.rs/magemath) [![MSRV](https://img.shields.io/badge/MSRV-1.89-blue?style=flat-square)](https://github.com/imazen/archmage/blob/main/MSRV.md) [![license](https://img.shields.io/crates/l/magemath?style=flat-square)](#license)
 
-[Guide](https://imazen.github.io/archmage/magemath/) · [Tuning & Subnormals](https://imazen.github.io/archmage/magemath/tuning-and-subnormals/) · [Magemath API](https://docs.rs/magemath/latest/magemath/)
+[Guide](https://imazen.github.io/archmage/magemath/) · [Tuning & Subnormals](https://imazen.github.io/archmage/magemath/tuning-and-subnormals/) · [Changelog](https://github.com/imazen/archmage/blob/main/CHANGELOG.md) · [Magemath API](https://docs.rs/magemath/latest/magemath/)
 
-`magemath` is a configurable scalar and SIMD `f32` transcendental approximation crate (`powf`, `exp2`, `exp`, `log2`, `ln`, `log10`, `log1p`, `cbrt`), built on [Magetypes](https://crates.io/crates/magetypes) vectors and [Archmage](https://crates.io/crates/archmage) capability proofs. `#![no_std]` and `#![forbid(unsafe_code)]` by default; enable `std` for runtime CPU detection and `avx512` for 16-lane AVX-512 slice widening.
+`magemath` is a configurable scalar and SIMD `f32` transcendental approximation crate (`powf`, `exp2`, `exp`, `log2`, `ln`, `log10`, `log1p`, `cbrt`), built on [Magetypes](https://crates.io/crates/magetypes) vectors and [Archmage](https://crates.io/crates/archmage) capability proofs. Unlike `archmage` and `magetypes`, `magemath` is `#![no_std]` by default (`std` is opt-in); enable `std` for runtime CPU detection and `std` `Highp` fallbacks, `w512` for 16-lane `SimdMath` on `f32x16`, and `avx512` for native 16-lane AVX-512 slice widening. `#![forbid(unsafe_code)]`.
 
-## Two opposite configurations: `1.52 µs` vs `666.5 ns`
+## Quick start (checked slice)
 
-Stating your actual input domain and exponent removes subnormal rescaling, runtime exponent validation, and internal range clamps at compile time:
-
-```rust
-use archmage::ScalarToken;
-use magetypes::simd::generic::f32x8;
-use magemath::SimdMath;
-use magemath::powf::{Powf, PowfDomain, PowfOptions};
-
-// 1. Broad defensive config: unranged [0, MAX], runtime exponent validation,
-//    * 2^23 subnormal normalization, internal y*log2(x) range check, error reporting.
-//    Zen 5 (Ryzen 9 9950X3D, 16-lane AVX-512 slice): 1.52 µs ± 2 ns / 4,096 f32
-const DEFENSIVE: u128 = PowfOptions::new()
-    .domain(PowfDomain::NonNegative)
-    .admit_subnormals()
-    .bits();
-
-// 2. Tight domain-proven config: [0, 1] unit domain, compile-time constant 1/2.4
-//    (proving output range-check elision at compile time), unchecked in-bounds.
-//    Zen 5 (Ryzen 9 9950X3D, 16-lane AVX-512 slice): 666.5 ns ± 2 ns / 4,096 f32 (2.28x faster)
-const FAST: u128 = PowfOptions::new()
-    .domain(PowfDomain::Unit)
-    .const_exponent(1.0 / 2.4)
-    .assume_in_bounds()
-    .bits();
-
-let src: Vec<f32> = (0..4096).map(|i| (i as f32) / 4095.0).collect();
-let mut wide_out = vec![0.0_f32; 4096];
-let mut fast_out = vec![0.0_f32; 4096];
-
-Powf::<DEFENSIVE>::slice(&src, &mut wide_out, 1.0 / 2.4).unwrap();
-Powf::<FAST>::slice_const(&src, &mut fast_out).unwrap();
-assert_eq!(wide_out, fast_out);
-
-let chunk = f32x8::from_slice_t(ScalarToken, &src[..8]);
-assert_eq!(&chunk.powf_const::<FAST>().to_array(), &fast_out[..8]);
-```
-
-Keeping `Validation::Checked` on `[0, 1]` with `.const_exponent(1.0 / 2.4).reject_subnormals()` runs in **`827.1 ns ± 3 ns`** (**`1.84x` faster** while rejecting `< 0`, `> 1`, `±inf`, or `NaN` with exact index), and `.const_exponent(0.5)` lowers to `vsqrtps` in **`251.8 ns ± 1 ns`** (**`6.0x` faster**).
-
-Measured whole-slice throughput (`4,096` `f32` values, AMD Ryzen 9 9950X3D Zen 5, single core pinned via `taskset -c 8`, release build without `-C target-cpu`, `avx512` enabled; methodology and full matrix in [`benchmarks/magemath_slices_2026-11-17/RESULTS.md`](https://github.com/imazen/archmage/blob/main/benchmarks/magemath_slices_2026-11-17/RESULTS.md)):
-
-| Family | Broad / IEEE configuration | Time (`4,096` `f32`) | Tight / unchecked configuration | Time (`4,096` `f32`) | Speedup |
-|---|---|---:|---|---:|---:|
-| `powf` (`x^(1/2.4)`) | `NonNegative + admit_subnormals()` | `1.52 µs ± 2 ns` | `Unit + const_exponent(1.0 / 2.4) + assume_in_bounds()` | `666.5 ns ± 2 ns` | **`2.28x`** |
-| `exp2` (`2^x`) | `Finite` (`464.3 ns`) / `.input_range(-126.0, 127.5)` (`570.3 ns`) | `464.3`–`570.3 ns` | `SingleOctave + assume_in_bounds()` | `181.0 ns ± 2 ns` | **`2.56x`–`3.15x`** |
-| `log2` (`log2(x)`) | `PositiveNormals + admit_subnormals()` | `575.2 ns ± 3 ns` | `SingleOctave + assume_in_bounds()` | `217.1 ns ± 1 ns` | **`2.65x`** |
-| `log1p` (`ln(1 + x)`) | `GreaterThanNegOne` | `849.7 ns ± 4 ns` | `AroundZero + assume_in_bounds()` | `347.5 ns ± 1 ns` | **`2.45x`** |
-| `cbrt` (`cbrt(x)`) | `AllFloats` | `1.10 µs ± 2 ns` | `SignedUnit + assume_in_bounds()` | `640.3 ns ± 5 ns` | **`1.72x`** |
-
-## Quick start
+For standalone slice or scalar calls, you only need `magemath` (beta prereleases use exact `=` pins):
 
 ```toml
 [dependencies]
-archmage = "=0.9.33"
-magetypes = "=0.9.33"
-magemath = { version = "0.1", features = ["std"] }
+magemath = { version = "=0.1.2-beta.1", features = ["std"] }
+# Optional: add "avx512" for 16-lane AVX-512 slice loops
 ```
 
 ```rust
+#![forbid(unsafe_code)]
 use magemath::powf::{Powf, PowfOptions, try_powf_slice};
 
 const GAMMA: u128 = PowfOptions::new().gamma().midp().bits();
@@ -75,6 +26,7 @@ assert_eq!(result[3], 1.0);
 
 let src = [0.0, 0.125, 0.5, 1.0, 2.0];
 let mut dst = [0.0; 5];
+// Built-in slice entry probes CPU features once and reports exact buffer-relative error indices:
 Powf::<GAMMA>::slice(&src, &mut dst, 2.2).unwrap();
 
 // Default positive-normal Midp convenience helpers:
@@ -82,19 +34,25 @@ let mut pos_dst = [0.0; 3];
 try_powf_slice(&[0.25, 0.5, 2.0], &mut pos_dst, 2.2).unwrap();
 ```
 
-Each family has one fluent `const` options builder ([`PowfOptions`](https://docs.rs/magemath/latest/magemath/powf/struct.PowfOptions.html), [`ExpfOptions`](https://docs.rs/magemath/latest/magemath/expf/struct.ExpfOptions.html), [`LogfOptions`](https://docs.rs/magemath/latest/magemath/logf/struct.LogfOptions.html), [`Log1pfOptions`](https://docs.rs/magemath/latest/magemath/log1pf/struct.Log1pfOptions.html), [`CbrtfOptions`](https://docs.rs/magemath/latest/magemath/cbrtf/struct.CbrtfOptions.html)) with discrete `#[non_exhaustive]` `*Domain` presets, explicit [`Subnormals`](https://docs.rs/magemath/latest/magemath/enum.Subnormals.html) policies (`FlushOrClamp` default, `Reject` via `.reject_subnormals()`, opt-in `Normalize` via `.admit_subnormals()`), outward-rounded `bf16` custom range/clamp bounds, and (for `powf`) compile-time `.const_exponent(n)` specialization — ending in `.bits()` for `const CFG: u128` (`Powf<CFG>`, `Expf<CFG>`, `Logf<CFG>`, `Log1pf<CFG>`, `Cbrtf<CFG>`, and inline vector methods via [`SimdMath`](https://docs.rs/magemath/latest/magemath/trait.SimdMath.html)) or `.runtime()` for dynamic options.
+Each family has one fluent `const` options builder ([`PowfOptions`](https://docs.rs/magemath/latest/magemath/powf/struct.PowfOptions.html), [`ExpfOptions`](https://docs.rs/magemath/latest/magemath/expf/struct.ExpfOptions.html), [`LogfOptions`](https://docs.rs/magemath/latest/magemath/logf/struct.LogfOptions.html), [`Log1pfOptions`](https://docs.rs/magemath/latest/magemath/log1pf/struct.Log1pfOptions.html), [`CbrtfOptions`](https://docs.rs/magemath/latest/magemath/cbrtf/struct.CbrtfOptions.html)) with discrete `#[non_exhaustive]` `*Domain` presets, explicit [`Subnormals`](https://docs.rs/magemath/latest/magemath/enum.Subnormals.html) policies (`FlushOrClamp` default, `Reject` via `.reject_subnormals()`, opt-in `Normalize` via `.admit_subnormals()`), outward-rounded `bf16` custom range/clamp bounds, and (for `powf`) compile-time `.const_exponent(n)` specialization (called with `*_const` methods) — ending in `.bits()` for `const CFG: u128` (`Powf<CFG>`, `Expf<CFG>`, `Logf<CFG>`, `Log1pf<CFG>`, `Cbrtf<CFG>`, and inline vector methods via [`SimdMath`](https://docs.rs/magemath/latest/magemath/trait.SimdMath.html)) or `.runtime()` for dynamic options.
 
 ## Inline SIMD kernels and matching scalar tails
 
-**Choosing width and entry points.** Use [`SimdMath`](https://docs.rs/magemath/latest/magemath/trait.SimdMath.html) inside fused loops.
-Start with `f32x4` on WASM, `f32x8` on V3 and NEON, or `f32x16` on AVX-512.
-Use `*_slice` for a standalone buffer pass.
-On WASM, choose `BackendDependent` when cross-ISA bit identity is optional.
-See the [entry-point guide](https://imazen.github.io/archmage/magemath/#which-entry-point-should-you-call).
+For fused SIMD loops, pin matching `archmage` and `magetypes` alongside `magemath`:
 
-This eight-lane example uses `.caller()` with `*_with_token` so the vector loop and scalar tail reuse the same proof and rounding policy.
+```toml
+[dependencies]
+archmage  = "=0.9.34-beta.1"
+magetypes = "=0.9.34-beta.1"
+magemath  = { version = "=0.1.2-beta.1", features = ["std"] }
+```
+
+**Choosing width and execution mode.** Use [`SimdMath`](https://docs.rs/magemath/latest/magemath/trait.SimdMath.html) inside fused loops, and **always set `.caller()`** inside per-tier loops — without `.caller()`, default `Execution::Upgrade` runs a runtime CPU probe on every scalar/non-upgraded call! Use `*_slice` for a standalone buffer pass. `f32x8` polyfills portably across V3, NEON, WASM, and scalar (for narrower `f32x4` on WASM or `f32x16` on AVX-512, see the [per-tier width recipe](https://github.com/imazen/archmage/blob/main/docs/PERFORMANCE.md#choosing-vector-width-per-isa-especially-f32x4-on-wasm)). On WASM, choose `.backend_dependent()` when cross-ISA bit identity is optional. See the [entry-point guide](https://imazen.github.io/archmage/magemath/#which-entry-point-should-you-call).
+
+This eight-lane example uses `.caller()` with `*_with_token` so the vector loop and scalar tail reuse the same proof and rounding policy (note: hand-written loops report chunk-local `PowfError`, while built-in `Powf::<CFG>::slice` reports the exact buffer-relative index):
 
 ```rust
+#![forbid(unsafe_code)]
 use archmage::prelude::*;
 use magemath::SimdMath;
 use magemath::powf::{Powf, PowfError, PowfOptions};
@@ -124,6 +82,58 @@ let mut dst = [0.0_f32; 11];
 powf_slice(&src, &mut dst, 2.2).unwrap();
 assert_eq!(dst[0].to_bits(), dst[10].to_bits());
 ```
+
+## Domain specialization: `1.52 µs` vs `666.5 ns`
+
+Stating your actual input domain and constant exponent removes subnormal rescaling, runtime exponent validation, and internal range clamps at compile time. Pair `.const_exponent(n)` with `*_const` methods; infallible methods (`powf_const`, `powf`, `exp2`, …) only compile when the configuration is infallible (`.assume_in_bounds()`, `.clamp_out_of_bounds()`, `.clamp_finite()`, or full-domain):
+
+```rust
+#![forbid(unsafe_code)]
+use archmage::ScalarToken;
+use magetypes::simd::generic::f32x8;
+use magemath::SimdMath;
+use magemath::powf::{Powf, PowfDomain, PowfOptions};
+
+// 1. Broad defensive config: unranged [0, MAX], runtime exponent validation,
+//    * 2^23 subnormal normalization, internal y*log2(x) range check, error reporting.
+//    Zen 5 (Ryzen 9 9950X3D, features = ["std", "avx512"]): 1.52 µs ± 2 ns / 4,096 f32
+const DEFENSIVE: u128 = PowfOptions::new()
+    .domain(PowfDomain::NonNegative)
+    .admit_subnormals()
+    .bits();
+
+// 2. Tight domain-proven config: [0, 1] unit domain, compile-time constant 1/2.4
+//    (proving output range-check elision at compile time), unchecked in-bounds.
+//    Zen 5 (Ryzen 9 9950X3D, features = ["std", "avx512"]): 666.5 ns ± 2 ns / 4,096 f32 (2.28x faster)
+const FAST: u128 = PowfOptions::new()
+    .domain(PowfDomain::Unit)
+    .const_exponent(1.0 / 2.4)
+    .assume_in_bounds()
+    .bits();
+
+let src: Vec<f32> = (0..4096).map(|i| (i as f32) / 4095.0).collect();
+let mut wide_out = vec![0.0_f32; 4096];
+let mut fast_out = vec![0.0_f32; 4096];
+
+Powf::<DEFENSIVE>::slice(&src, &mut wide_out, 1.0 / 2.4).unwrap();
+Powf::<FAST>::slice_const(&src, &mut fast_out).unwrap();
+assert_eq!(wide_out, fast_out);
+
+let chunk = f32x8::from_slice_t(ScalarToken, &src[..8]);
+assert_eq!(&chunk.powf_const::<FAST>().to_array(), &fast_out[..8]);
+```
+
+Keeping `Validation::Checked` on `[0, 1]` with `.const_exponent(1.0 / 2.4).reject_subnormals()` runs in **`827.1 ns ± 3 ns`** (**`1.84x` faster** while rejecting `< 0`, `> 1`, `±inf`, or `NaN` with exact index), and `.const_exponent(0.5)` lowers to `vsqrtps` in **`251.8 ns ± 1 ns`** (**`6.0x` faster**).
+
+Measured whole-slice throughput (`4,096` `f32` values, AMD Ryzen 9 9950X3D Zen 5, single core pinned via `taskset -c 8`, release build without `-C target-cpu`, `features = ["std", "avx512"]`; methodology and full matrix in [`benchmarks/magemath_slices_2026-11-17/RESULTS.md`](https://github.com/imazen/archmage/blob/main/benchmarks/magemath_slices_2026-11-17/RESULTS.md)):
+
+| Family | Broad / IEEE configuration | Time (`4,096` `f32`) | Tight / unchecked configuration | Time (`4,096` `f32`) | Speedup |
+|---|---|---:|---|---:|---:|
+| `powf` (`x^(1/2.4)`) | `NonNegative + admit_subnormals()` | `1.52 µs ± 2 ns` | `Unit + const_exponent(1.0 / 2.4) + assume_in_bounds()` | `666.5 ns ± 2 ns` | **`2.28x`** |
+| `exp2` (`2^x`) | `Finite` (`464.3 ns`) / `.input_range(-126.0, 127.5)` (`570.3 ns`) | `464.3`–`570.3 ns` | `SingleOctave + assume_in_bounds()` | `181.0 ns ± 2 ns` | **`2.56x`–`3.15x`** |
+| `log2` (`log2(x)`) | `PositiveNormals + admit_subnormals()` | `575.2 ns ± 3 ns` | `SingleOctave + assume_in_bounds()` | `217.1 ns ± 1 ns` | **`2.65x`** |
+| `log1p` (`ln(1 + x)`) | `GreaterThanNegOne` | `849.7 ns ± 4 ns` | `AroundZero + assume_in_bounds()` | `347.5 ns ± 1 ns` | **`2.45x`** |
+| `cbrt` (`cbrt(x)`) | `AllFloats` | `1.10 µs ± 2 ns` | `SignedUnit + assume_in_bounds()` | `640.3 ns ± 5 ns` | **`1.72x`** |
 
 ## Limitations and when to use an alternative
 

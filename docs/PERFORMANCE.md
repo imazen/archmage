@@ -27,40 +27,55 @@ LLVM cannot inline a stronger-feature callee into a weaker-feature caller: no lo
 
 A bare `#[target_feature]` function has the exact same cost. Archmage makes the wrapper safe; the boundary is LLVM's.
 
-**The fix:** enter `#[attune(wrap)]` once from non-SIMD code, put the loop inside, and write internal helpers as direct feature bodies (`#[attune(v3)]` or `#[attune] fn helper_v3(...)`, which emit `#[target_feature]` + `#[inline]` directly with no wrapper). A proof-wrapper helper with matching features also inlines, as the cross-token table below shows, without saving the extra wrapper generation.
+**The fix:** enter `#[attune(wrap)]` once from non-SIMD code, put the loop inside, and write internal helpers as direct feature bodies (`#[attune(v3)]` / `#[attune(_*)]`, which emit `#[target_feature]` + `#[inline]` directly with no wrapper). A proof-wrapper helper with matching features also inlines, as the cross-token table below shows, without saving the extra wrapper generation.
+
+```text
+// WRONG: boundary every iteration (~4x slower on the 8-float add benchmark)
+fn process_all_slow(chunks: &mut [[f32; 8]]) {
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    if let Some(token) = X64V3Token::summon() {
+        for chunk in chunks {
+            process_one_wrapped(token, chunk); // #[attune(wrap)] — boundary crossing per iteration
+        }
+    }
+}
+```
 
 ```rust
+#![forbid(unsafe_code)]
 use archmage::prelude::*;
 
-// WRONG: boundary every iteration (4x slower)
-fn process_all_slow(points: &[[f32; 8]]) {
-    #[cfg(target_arch = "x86_64")]
+// RIGHT: one boundary around the whole loop, direct helper inlines inside
+fn scale_all(chunks: &mut [[f32; 8]], factor: f32) {
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
     if let Some(token) = X64V3Token::summon() {
-        for p in points {
-            let _ = process_one_wrapped(token, p); // #[attune(wrap)] — boundary crossing
+        scale_all_v3(token, chunks, factor);
+        return;
+    }
+    for chunk in chunks {
+        for value in chunk {
+            *value *= factor;
         }
     }
 }
 
-// RIGHT: one boundary, loop inside
-fn process_all(points: &[[f32; 8]]) {
-    #[cfg(target_arch = "x86_64")]
-    if let Some(token) = X64V3Token::summon() {
-        process_all_simd(token, points); // one #[attune(wrap)] entry
-    }
-}
-
 #[attune(wrap, import_intrinsics)]
-fn process_all_simd(_token: X64V3Token, points: &[[f32; 8]]) {
-    for p in points {
-        let _ = process_one(p); // #[attune(v3)] — inlines, no boundary
+fn scale_all_v3(_token: X64V3Token, chunks: &mut [[f32; 8]], factor: f32) {
+    let f = _mm256_set1_ps(factor);
+    for chunk in chunks {
+        let scaled = scale_one_v3(chunk, f); // #[attune(v3)] — inlines, no boundary
+        _mm256_storeu_ps(chunk, scaled);
     }
 }
 
 #[attune(v3, import_intrinsics)]
-fn process_one(p: &[f32; 8]) -> __m256 {
-    _mm256_loadu_ps(p)
+fn scale_one_v3(chunk: &[f32; 8], factor: __m256) -> __m256 {
+    _mm256_mul_ps(_mm256_loadu_ps(chunk), factor)
 }
+
+let mut chunks = [[2.0; 8]; 4];
+scale_all(&mut chunks, 0.5);
+assert_eq!(chunks, [[1.0; 8]; 4]);
 ```
 
 ## Benchmark results
@@ -131,24 +146,32 @@ Source: [`magetypes/benches/generic_vs_concrete.rs`](../magetypes/benches/generi
 
 The `#[inline(never)]` row isolates the cause: even when called from a V3 wrapper, a generic function that cannot inline is as slow as having no `#[target_feature]` at all. The generic function body is compiled without target features — it gets them only by inlining into the caller's `#[target_feature]` region. The multiplier belongs to this 8-lane kernel, where the calls dominate; the bench's first version, in February 2026, measured 18x on an older build.
 
-**Mark generic SIMD helpers `#[inline(always)]`.** For small same-crate functions, LLVM usually inlines without annotation (the "no annotation" row above). That is an LLVM heuristic, not a guarantee. Cross-crate, without at least `#[inline]`, the function body isn't available to the caller's compilation unit. `#[inline(always)]` guarantees inlining so the generic body compiles with the caller's target features.
+**Mark generic SIMD helpers `#[inline(always)]`.** For small same-crate functions, LLVM usually inlines without annotation (the "no annotation" row above), which is an LLVM heuristic rather than a contract. Cross-crate, without at least `#[inline]`, the function body isn't available to the caller's compilation unit. `#[inline(always)]` strongly instructs LLVM to inline ordinary generic helpers so the body compiles with the caller's target features (stable Rust forbids `#[inline(always)]` on `#[target_feature]` bodies themselves; verify hot loops with assembly or benchmarks).
 
 ```rust
-use archmage::{X64V3Token, attune};
+#![forbid(unsafe_code)]
+use archmage::prelude::*;
 use magetypes::simd::{backends::F32x8Backend, generic::f32x8};
 
-// CORRECT: #[inline(always)] guarantees the generic body inlines into the caller
+// CORRECT: #[inline(always)] strongly directs LLVM to inline the generic body into the caller
 #[inline(always)]
 fn generic_sum<T: F32x8Backend>(token: T, data: &[f32; 8]) -> f32 {
     let v = f32x8::<T>::from_array_t(token, *data);
-    (v + v).reduce_add()  // ~1.1 ns from #[attune(wrap)]
+    (v + v).reduce_add() // ~1.1 ns from #[attune(wrap)]
 }
 
 // The #[attune(wrap)] caller provides #[target_feature] — generic_sum inlines into it
 #[attune(wrap)]
 fn entry(token: X64V3Token, data: &[f32; 8]) -> f32 {
-    generic_sum(token, data)  // Inlines → full AVX2 codegen
+    generic_sum(token, data) // Inlines → full AVX2 codegen
 }
+
+let data = [1.0; 8];
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+if let Some(token) = X64V3Token::summon() {
+    assert_eq!(entry(token, &data), 16.0);
+}
+assert_eq!(generic_sum(ScalarToken, &data), 16.0);
 ```
 
 ```asm
@@ -170,7 +193,7 @@ call <X64V3Token as F32x8Backend>::add::__simd_inner_add
 call <X64V3Token as F32x8Backend>::reduce_add::__simd_inner_reduce_add
 ```
 
-**The rule:** generic magetypes code is zero-cost when it inlines into an `#[attune]` feature region (for example `#[attune(_*_t, define(f32x8))]`, `#[attune(wrap)]`, or `#[attune(v3)]`). Mark generic SIMD helpers `#[inline(always)]` to guarantee this.
+**The rule:** generic magetypes code matches concrete codegen when it inlines into an `#[attune]` feature region (for example `#[attune(_*_t, define(f32x8))]`, `#[attune(wrap)]`, or `#[attune(v3)]`). Mark generic SIMD helpers `#[inline(always)]` and verify hot loops.
 
 ## Choosing vector width per ISA (especially `f32x4` on WASM)
 
@@ -208,8 +231,8 @@ use magemath::{SimdMath, powf::{Powf, PowfError, PowfOptions}};
 const GAMMA: u128 = PowfOptions::new().gamma().caller().backend_dependent().bits();
 
 macro_rules! gamma_kernel {
-    ($vector:ident, $($tier:ident),+) => {
-        #[attune($($tier),+, define($vector))]
+    ($vector:ident, $($tier:tt)+) => {
+        #[attune($($tier)+, define($vector))]
         fn gamma_row(token: Token, row: &mut [f32]) -> Result<(), PowfError> {
             let (chunks, tail) = $vector::partition_slice_mut_t(token, row);
             let gain = $vector::splat_t(token, 0.5);
@@ -233,9 +256,9 @@ attuned!(gamma_row(&mut row)).unwrap();
 assert_eq!(row, [0.5; 11]);
 ```
 
-For an AVX-512 build, add an `f32x16` family with
-`#[attune(_v4x_t(cfg(avx512)), _v4_t(cfg(avx512)), define(f32x16))]`
-and list those gated tiers first in `attuned!`.
+For an AVX-512 build, add `gamma_kernel!(f32x16, _v4_t(cfg(avx512)));` (or
+`_v4x_t(cfg(avx512)), _v4_t(cfg(avx512))`) and list those gated tiers first in
+`attuned!`.
 
 ## Writing generic dispatchers with `IntoConcreteToken::try_*`
 
@@ -306,7 +329,7 @@ These are distilled from the benchmark data above.
 
 5. **Upcasting hits the boundary.** A V3 function calling a V4 wrapper (`reattune!`) cannot inline because the caller lacks AVX-512 features. Dispatch at the entry point, not deep in hot code.
 
-6. **Generic magetypes types are zero-cost inside `#[attune]` — if they inline.** `f32x8::<T>` and `f32x8::<X64V3Token>` produce identical assembly when the generic function inlines into the `#[attune]` caller. Mark generic SIMD helpers `#[inline(always)]` to ensure this. The generic function has no `#[target_feature]` of its own — if it doesn't inline, every backend method becomes a call (7.4x slower for the 8-lane kernel above; the cost depends on the kernel).
+6. **Generic magetypes types match concrete codegen inside `#[attune]` when they inline.** `f32x8::<T>` and `f32x8::<X64V3Token>` produce identical assembly when the generic function inlines into the `#[attune]` caller. Mark generic SIMD helpers `#[inline(always)]` to strongly direct LLVM to inline them (and verify hot loops). The generic function has no `#[target_feature]` of its own — if it doesn't inline, every backend method becomes a call (7.4x slower for the 8-lane kernel above; the cost depends on the kernel).
 
 ## Reproducing
 

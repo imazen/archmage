@@ -912,7 +912,7 @@ Token: `X64V3VnniToken`
 - `_mm_sha256msg2_epu32`
 - `_mm_sha256rnds2_epu32`
 
-## X64V4Token (AVX-512) (3826 intrinsics)
+## X64V4Token (AVX-512) (3832 intrinsics)
 Token: `X64V4Token / Server64`
 
 ### Compress/Expand
@@ -1203,6 +1203,7 @@ Token: `X64V4Token / Server64`
 - `_mm256_cvtepi64_pd`
 - `_mm256_cvtepi64_ps`
 - `_mm256_cvtepu32_pd`
+- `_mm256_cvtepu32_ps`
 - `_mm256_cvtepu64_pd`
 - `_mm256_cvtepu64_ps`
 - `_mm256_cvtpd_epi64`
@@ -1391,6 +1392,7 @@ Token: `X64V4Token / Server64`
 - `_mm256_mask_cvtepu16_epi64`
 - `_mm256_mask_cvtepu32_epi64`
 - `_mm256_mask_cvtepu32_pd`
+- `_mm256_mask_cvtepu32_ps`
 - `_mm256_mask_cvtepu64_pd`
 - `_mm256_mask_cvtepu64_ps`
 - `_mm256_mask_cvtepu8_epi16`
@@ -1702,6 +1704,7 @@ Token: `X64V4Token / Server64`
 - `_mm256_maskz_cvtepu16_epi64`
 - `_mm256_maskz_cvtepu32_epi64`
 - `_mm256_maskz_cvtepu32_pd`
+- `_mm256_maskz_cvtepu32_ps`
 - `_mm256_maskz_cvtepu64_pd`
 - `_mm256_maskz_cvtepu64_ps`
 - `_mm256_maskz_cvtepu8_epi16`
@@ -3563,6 +3566,7 @@ Token: `X64V4Token / Server64`
 - `_mm_cvtepi64_pd`
 - `_mm_cvtepi64_ps`
 - `_mm_cvtepu32_pd`
+- `_mm_cvtepu32_ps`
 - `_mm_cvtepu64_pd`
 - `_mm_cvtepu64_ps`
 - `_mm_cvti32_sd`
@@ -3823,6 +3827,7 @@ Token: `X64V4Token / Server64`
 - `_mm_mask_cvtepu16_epi64`
 - `_mm_mask_cvtepu32_epi64`
 - `_mm_mask_cvtepu32_pd`
+- `_mm_mask_cvtepu32_ps`
 - `_mm_mask_cvtepu64_pd`
 - `_mm_mask_cvtepu64_ps`
 - `_mm_mask_cvtepu8_epi16`
@@ -4194,6 +4199,7 @@ Token: `X64V4Token / Server64`
 - `_mm_maskz_cvtepu16_epi64`
 - `_mm_maskz_cvtepu32_epi64`
 - `_mm_maskz_cvtepu32_pd`
+- `_mm_maskz_cvtepu32_ps`
 - `_mm_maskz_cvtepu64_pd`
 - `_mm_maskz_cvtepu64_ps`
 - `_mm_maskz_cvtepu8_epi16`

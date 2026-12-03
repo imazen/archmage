@@ -10,7 +10,7 @@ weight = 4
 calls a family using the enclosing feature context or proof; `reattune!` permits
 runtime reselection. Earlier `#[arcane]`, `#[rite]`, `#[autoversion]`,
 `#[magetypes]`, and `incant!` spellings are superseded and queued for
-deprecation in the next release (they remain warning-free in 0.9.33).
+deprecation in a later 0.9.x release (they remain warning-free in 0.9.34-beta.1).
 
 Use matching versions of archmage and magetypes. The archmage dependency
 pins archmage-macros exactly because generated code refers to archmage APIs.
@@ -28,12 +28,17 @@ For hand-written code, use `use archmage::prelude::*;` and the bare
 macros in scope even inside annotated bodies: rewritten calls still resolve
 through the macro path you wrote.
 
-- Ordinary callers: `#[attune(dispatch)]` supplies one callable dispatcher.
-- Vector families with proof entry points: `#[attune(_*_t, define(f32x8))]`
+- Ordinary callers: `#[attune(dispatch)]` (or `#[attune(dispatch, define(f32x8))]` with `let token = Token::from_context();`) supplies one callable dispatcher.
+- Vector families with explicit proof entry points: `#[attune(_*_t, define(f32x8))]`
   plus `attuned!(work(data))` at the boundary.
-- Known-tier helpers: `#[attune(v3)]` keeps the function name. Bare
-  `#[attune]` infers V3 from `work_v3`, or a proof wrapper from `work_v3_t`.
-  A `Token` parameter alone does not select a tier or request a wrapper.
+- Portable helpers called inside another `#[attune]` family: `#[attune(_*)]`
+  (or `#[attune(_*, define(f32x8))]` for vector-taking helpers) plus
+  `attuned!(helper(...))` inside the caller. Use `#[attune(_*, _*_t)]` if both
+  attuned callers and ordinary callers need to reach the same family.
+- Known-tier helpers called only from a matching tier: `#[attune(v3)]` keeps
+  the function name. Bare `#[attune]` infers V3 from `work_v3`, or a proof
+  wrapper from `work_v3_t`. A `Token` parameter alone does not select a tier or
+  request a wrapper.
 
 Prefer the elided `attuned!(work(data))` when the family uses the default
 portable tiers. It selects V3 on x86, NEON on AArch64, or SIMD128 on WASM when
@@ -42,7 +47,10 @@ Use an explicit list for AVX-512, a sparse family, or a forced proof entry:
 `attuned!(work(data), [_v4(cfg(avx512)), _v3, _neon, _wasm128, _scalar])`.
 The implementation sorts candidates by registry priority, not textual list
 order; V4x ranks above V4, then V3. Inside a feature body, `attuned!` uses
-covered features or an enclosing proof instead of upgrading at runtime.
+covered features directly (`helper_v3`, matching `#[attune(_*)]`) or an
+enclosing proof instead of upgrading at runtime — if the callee only generated
+`_t` proof wrappers (`#[attune(_*_t)]`), spell `[_v3_t, …]` or add `_*` to the
+callee.
 
 The [per-tier width recipe](#per-tier-width-split) shows a complete vector
 family with AVX-512. `reattune!`, custom names, selector-local visibility and
@@ -56,11 +64,14 @@ compares source and actual `cargo expand` output for the main forms on x86-64,
 AArch64, and WASM. Architecture guards are generated automatically; that output
 shows the functions remaining after rustc evaluates the guards.
 
-Do not add a manual ISA `cfg` to an `#[attune]` definition: the macro gates
-each feature-specific function itself. `attuned!` and generated dispatchers
-also gate their candidate calls. A manually written call to a specific name
-such as `add_two_v3_t(...)` still needs an x86 gate when it sits outside an
-already gated function: that name does not exist on ARM or WASM. A runtime
+Do not add a manual ISA `cfg` (such as `target_arch` or `target_feature = "sse2"`)
+to an `#[attune]` definition: the macro gates each feature-specific function
+itself (and accepts `cfg(avx512)` inside `#[attune]` for Cargo-gated tiers).
+`attuned!` and generated dispatchers also gate their candidate calls. A manually
+written call to a specific x86 name such as `add_two_v3_t(...)` still needs
+`#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]` (plus any Cargo
+feature gate) when it sits outside an already gated function: that name does not
+exist on ARM, WASM, or soft-float x86-64 targets without SSE2. A runtime
 `summon()` check alone cannot make an absent name resolve. The examples below
 therefore gate manual call sites and ordinary impls, not Attune definitions.
 
@@ -115,7 +126,7 @@ fn add_three(token: X64V3Token, x: u32) -> u32 {
     add_one(x) + 2
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
 if let Some(token) = X64V3Token::summon() {
     assert_eq!(add_two_v3_t(token, 1), 3);
     assert_eq!(add_three(token, 1), 4);
@@ -159,10 +170,12 @@ unlike `#[magetypes]` and `incant!`, this default set never includes them.
 
 Modifier rules, each with its diagnostic:
 
-- `+tier` adds only to wildcard (`_*`/`_*_t`/`all`) outputs or to a dispatcher's
-  private bodies. On a sparse explicit family it errors ("+tier requires a
-  wildcard output form or a dispatcher"). It cannot request a proof wrapper; use
-  `_tier_t`.
+- `+tier` extends selected wildcard outputs (`_*`, `_*_t`, `all`) and
+  dispatcher private bodies. On a sparse explicit family with no wildcard or
+  dispatcher, it errors ("+tier requires a wildcard output form or a
+  dispatcher"). `+tier` cannot itself carry a `_t` suffix (`+_v4_t` is rejected;
+  use `+v4` alongside `_*_t`, or standalone `_v4_t(cfg(avx512))` without a
+  wildcard).
 - Removals accept no options ("removals do not accept options"), may name an
   absent tier, and `-_neon_t` removes only the proof wrapper while `-_neon`
   removes every output of that tier.
@@ -197,15 +210,21 @@ Vector width alone does not require V4x.
 Use `+v4(cfg(avx512))` to add V4 to a wildcard family or dispatcher; use
 `_v4_t(cfg(avx512))` for one proof output. Substitute `v4x` when needed.
 Prefer explicit `cfg(avx512)` over the accepted positional `(avx512)` shorthand.
-The gate is your **calling crate's** Cargo feature. For a Magetypes consumer:
+The gate is your **calling crate's** Cargo feature (if your crate does not
+declare an `avx512` feature, the V4 arm is silently omitted with only an
+`unexpected_cfgs` warning). For a Magetypes consumer:
 
 ```toml
 [features]
 avx512 = ["archmage/avx512", "magetypes/avx512"]
 ```
 
-Use the same gate in the call list. Enabling a Cargo feature makes the code
-available; it does not establish that the CPU supports it. Adding only V4x
+If you disable default features on `magetypes` for `no_std`, also enable
+`magetypes/w512` when using `f32x16` across the portable tiers (or keep 8 lanes
+on the portable tiers with a per-tier width split). Use the same gate in the
+call list (or use `#[attune(dispatch, +v4(cfg(avx512)), ...)]` when a single
+dispatcher avoids repeating the call list). Enabling a Cargo feature makes the
+code available; it does not establish that the CPU supports it. Adding only V4x
 means a V4-only CPU falls back to V3; add both tiers if both implementations
 are useful. More features or wider vectors do not guarantee faster code.
 
@@ -300,21 +319,33 @@ fn caller(x: u32) -> u32 {
 assert_eq!(caller(1), 2);
 ```
 
-`define(f32x8)` creates a magetypes alias specialized for each generated tier.
-It requires a concrete tier or family ("define(...) requires a concrete tier;
-use a direct tier body or a family", "define(...) on a proof wrapper requires a
-generated family").
+`define(f32x8)` creates a magetypes alias specialized for each generated tier,
+active in both the function body and (for direct / `_*` / `_*_t` outputs) the
+function signature (`f32x8` becomes `magetypes::simd::generic::f32x8<Token>` in
+parameter, return, and `where`-bound type positions; already-genericized
+`f32x8<Token>` is left untouched). Dispatchers (`dispatch` / `all`) must keep
+tier-neutral signatures such as slices or arrays and reject `define(...)` types
+in the dispatcher signature. `define(...)` requires a concrete tier or family
+("define(...) requires a concrete tier; use a direct tier body or a family",
+"define(...) on a proof wrapper requires a generated family").
 
 ```rust
+#![forbid(unsafe_code)]
 use archmage::prelude::*;
 
-#[attune(_*_t, define(f32x8))]
-fn scale8(token: Token, data: &mut [f32; 8]) {
-    (f32x8::load_t(token, data) * f32x8::splat_t(token, 2.0)).store(data);
+#[attune(_*, define(f32x8))]
+fn scale_vec(v: f32x8, factor: f32) -> f32x8 {
+    v * f32x8::splat_t(Token::from_context(), factor)
+}
+
+#[attune(dispatch, define(f32x8))]
+fn scale8(data: &mut [f32; 8]) {
+    let token = Token::from_context();
+    attuned!(scale_vec(f32x8::load_t(token, data), 2.0)).store(data);
 }
 
 let mut data = [1.0f32; 8];
-attuned!(scale8(&mut data));
+scale8(&mut data);
 assert_eq!(data, [2.0; 8]);
 ```
 
@@ -382,7 +413,7 @@ assert_eq!(default_call(1), 2);
 assert_eq!(using_call(1), 2);
 assert_eq!(dispatch_to_leaf(ScalarToken, 1), 2);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
 if let Some(token) = X64V3Token::summon() {
     assert_eq!(widen(token, 1), 2);
 }
@@ -454,7 +485,7 @@ trait Get {
     fn get(&self, token: X64V3Token) -> u32;
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
 impl Get for Wrap<u32> {
     fn get(&self, token: X64V3Token) -> u32 {
         get_free(self, token)
@@ -505,7 +536,7 @@ These definition options also work with the unified attribute:
 | --- | --- |
 | `import_intrinsics` | Import `archmage::intrinsics::{arch}::*` inside each architecture-specific body, including the safe memory operations. |
 | `import_magetypes` | Import the tier's Magetypes namespace and backend traits inside the body. Add Magetypes as a dependency; the attribute does not add it. |
-| `cfg(avx512)` | On a single function, add the calling crate's Cargo feature gate alongside its architecture gate. For example, `#[attune(v4, cfg(avx512))]`. |
+| `cfg(avx512)` | On a single function (`#[attune(v4, cfg(avx512))]` or `#[attune(wrap, cfg(avx512), import_intrinsics)]`), add the calling crate's Cargo feature gate alongside its architecture gate — no outer `#[cfg]` needed. When combined with `import_intrinsics`, the missing-`archmage/avx512` check is placed behind the same `#[cfg]` so builds without that feature compile cleanly while misconfigured feature forwarding still errors. |
 
 For a family, put gates on named selectors, such as
 `#[attune(_v3, _v4(cfg(avx512)))]`. To gate the whole family, use an outer
@@ -558,7 +589,7 @@ mod before {
 
     pub fn check(data: &[u32]) {
         assert_eq!(sum(data), sum_scalar(ScalarToken, data));
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
         if let Some(token) = X64V3Token::summon() {
             assert_eq!(sum(data), sum_v3(token, data));
         }
@@ -575,7 +606,7 @@ mod after {
 
     pub fn check(data: &[u32]) {
         assert_eq!(sum(data), sum_scalar(ScalarToken, data));
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
         if let Some(token) = X64V3Token::summon() {
             assert_eq!(sum(data), sum_v3(token, data));
         }
@@ -597,10 +628,11 @@ outputs private with `pub(self)`; unified outputs otherwise inherit the source
 visibility. If the original dispatcher takes an explicit `ScalarToken`,
 preserve that dispatcher argument too; the tokenless example above does not.
 
-The migration is manual: no automatic source converter ships in 0.9.32, and
-`#[deprecated]` warnings on the legacy macro spellings are queued for the next
-release. A family can also be migrated incrementally, one call at a time, by
-pointing a call-site dictionary at the legacy names:
+The migration is manual: no automatic source converter ships yet, and
+`#[deprecated]` warnings on the legacy macro spellings are queued for a later
+0.9.x release (warning-free in `0.9.34-beta.1`). A family can also be migrated
+incrementally, one call at a time, by pointing a call-site dictionary at the
+legacy names:
 
 ```rust
 use archmage::prelude::*;
