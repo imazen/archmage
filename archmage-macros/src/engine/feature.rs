@@ -86,6 +86,8 @@ pub(crate) fn emit(
         options.import_intrinsics,
         &tier.features,
         token_desc,
+        tier.target_arch,
+        options.cfg_feature.as_deref(),
     ) {
         return Err(err);
     }

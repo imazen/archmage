@@ -31,3 +31,5 @@ ignore:
   # Generated cross-platform stubs (return None / return Err).
   # Only meaningful on foreign architectures where they're trivial.
   - "src/tokens/generated/*_stubs.rs"
+
+comment: false

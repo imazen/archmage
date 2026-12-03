@@ -4,8 +4,8 @@
 
 | Example | Description |
 |---------|-------------|
-| `alpha_blend` | Premultiply, unpremultiply, Porter-Duff compositing with raw AVX2 intrinsics |
-| `vertical_reduce` | Fixed-point vertical image reduction (separable resampling kernel) |
+| `alpha_blend` | Premultiply, unpremultiply, Porter-Duff compositing with raw AVX2 intrinsics (`#[attune(wrap, import_intrinsics)]` + direct `#[attune(v3, import_intrinsics)]` helpers) |
+| `vertical_reduce` | Fixed-point vertical image reduction (`#[attune(wrap, import_intrinsics)]`) |
 | `cpu_survey` | Print detected CPU features and available tokens |
 | `detect_features` | Feature detection diagnostics |
 

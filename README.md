@@ -1,6 +1,25 @@
-# archmage [![CI](https://img.shields.io/github/actions/workflow/status/imazen/archmage/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/archmage/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/archmage?style=flat-square)](https://crates.io/crates/archmage) [![lib.rs](https://img.shields.io/crates/v/archmage?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/archmage) [![docs.rs](https://img.shields.io/docsrs/archmage?style=flat-square)](https://docs.rs/archmage) [![MSRV](https://img.shields.io/badge/MSRV-1.89-blue?style=flat-square)](https://github.com/imazen/archmage/blob/main/MSRV.md) [![license](https://img.shields.io/crates/l/archmage?style=flat-square)](#license)
+# <img src="https://raw.githubusercontent.com/imazen/archmage/main/assets/icon.svg" width="32" height="32" align="absmiddle" alt=""> archmage
 
-[Guide](https://imazen.github.io/archmage/) · [Intrinsics browser](https://imazen.github.io/archmage/intrinsics/) · [Archmage API](https://docs.rs/archmage/latest/archmage/) · [Magetypes API](https://docs.rs/magetypes/latest/magetypes/) · [Magemath API](https://docs.rs/magemath/latest/magemath/)
+<!-- crates.io:skip-start -->
+[![CI](https://img.shields.io/github/actions/workflow/status/imazen/archmage/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/imazen/archmage/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/archmage?style=flat-square)](https://crates.io/crates/archmage)
+[![docs.rs](https://img.shields.io/docsrs/archmage/latest?style=flat-square)](https://docs.rs/archmage/latest/archmage/)
+[![deps.rs](https://deps.rs/crate/archmage/latest/status.svg?style=flat-square)](https://deps.rs/crate/archmage)
+[![MSRV](https://img.shields.io/badge/MSRV-1.89-52525b?style=flat-square)](https://github.com/imazen/archmage/blob/main/Cargo.toml)
+[![codecov](https://img.shields.io/codecov/c/github/imazen/archmage/main?style=flat-square)](https://codecov.io/gh/imazen/archmage)
+[![crates.io dependents](https://img.shields.io/crates/dependents/archmage?style=flat-square)](https://crates.io/crates/archmage/reverse_dependencies)
+[![crates.io downloads](https://img.shields.io/crates/d/archmage?style=flat-square)](https://crates.io/crates/archmage)
+<!-- crates.io:skip-end -->
+
+<a href="#license--support">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://www.imazen.io/badges/archmage-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://www.imazen.io/badges/archmage-light.svg">
+    <img alt="Imazen-Supported archmage spec plate" src="https://www.imazen.io/badges/archmage.svg">
+  </picture>
+</a>
+
+[Guide](https://imazen.github.io/archmage/) · [Intrinsics browser](https://imazen.github.io/archmage/intrinsics/) · [Changelog](https://github.com/imazen/archmage/blob/main/CHANGELOG.md) · [Archmage API](https://docs.rs/archmage/latest/archmage/) · [Magetypes API](https://docs.rs/magetypes/latest/magetypes/) · [Magemath API](https://docs.rs/magemath/latest/magemath/)
 
 Archmage lets you write SIMD code in Rust **without `unsafe`** — your crate can keep `#![forbid(unsafe_code)]` while calling intrinsics directly.
 
@@ -8,26 +27,12 @@ You pick a CPU tier, prove it's present once with `summon()`, and the type syste
 
 It runs on x86-64, AArch64 and WASM, is `no_std + alloc`, and needs Rust 1.89 or later.
 
-## 0.9.33: `X64V3VnniToken`, hierarchical `try_*` dispatch, checked numerics, and scalar/WASM/`no_std` perf
-
-This release follows `0.9.32` with `X64V3VnniToken` (`v3_vnni`: VEX `avxvnni` +
-`adx` + `sha` without AVX-512), registry-generated `IntoConcreteToken` with 18
-hierarchical `try_<short_name>()` safe-downgrade extractors, WASM
-`testable_dispatch`, `magetypes` checked numerics (`magetypes::numerics`),
-`f32x16` block/transpose/RGB ops, unified hardware `no_std` scalar
-sqrt/rounding/extrema, `ScalarToken` codegen and panic-path elimination, and
-`magemath 0.1.1` (division-free `cbrtf`, scalar/`opt-z`/`Highp` codegen
-specialization, WASM W128 `slice4`, and caller-width guidance). Earlier macro
-names (`#[arcane]`, `#[rite]`, `#[magetypes]`, `#[autoversion]`, `incant!`)
-remain warning-free in `0.9.33` and are queued for deprecation in the next
-release; use matching versions of archmage and magetypes so their tokens come
-from the same archmage package.
-
 ```rust
+#![forbid(unsafe_code)]
 use archmage::prelude::*;
 
-// Generate direct tier functions and an ordinary callable dispatcher.
-#[attune(_*, dispatch)]
+// Generate private per-tier bodies and one ordinary callable dispatcher.
+#[attune(dispatch)]
 fn scale(values: &mut [f32], factor: f32) {
     for value in values {
         *value *= factor;
@@ -40,8 +45,8 @@ assert_eq!(values, [1.0, 2.0]);
 ```
 
 `#[attune(v3)]` adds features to one function; `#[attune(wrap)]` creates a proof
-wrapper using its token parameter. Bare `#[attune]` infers a direct `_v3` or
-proof-wrapper `_v3_t` suffix. A token parameter alone does not imply `wrap`.
+wrapper using its token parameter. Bare `#[attune]` infers the tier from a direct
+`_v3` or proof-wrapper `_v3_t` name suffix. A token parameter alone does not imply `wrap`.
 The [unified macro guide](https://github.com/imazen/archmage/blob/main/docs/ATTUNE.md)
 covers the selector grammar, call and proof rules, inline policies, a legacy-attribute
 mapping, and current restrictions.
@@ -55,10 +60,12 @@ says when to switch.
 
 ## Quick start
 
+Use matching versions of `archmage` and `magetypes` so their tokens come from the same `archmage` package (beta prereleases need exact `=` pins):
+
 ```toml
 [dependencies]
-archmage = "=0.9.33"
-magetypes = "=0.9.33"   # vector types such as f32x8
+archmage = "=0.9.34-beta.1"
+magetypes = "=0.9.34-beta.1"   # vector types such as f32x8
 ```
 
 Multiply a buffer by a gain, using AVX2, NEON or WASM SIMD where available:
@@ -91,18 +98,21 @@ assert_eq!(plane, [1.0; 11]);
 - `#[attune(_*_t, define(f32x8))]` compiles `gain_impl` once per default
   portable tier and emits proof-taking wrappers: `gain_impl_v3_t` (AVX2 and
   FMA), `gain_impl_neon_t`, `gain_impl_wasm128_t` and `gain_impl_scalar_t`. In
-  each copy, `Token` is that tier's token type and `f32x8` is `f32x8<Token>`.
+  each copy, `Token` is that tier's token type and `f32x8` is `f32x8<Token>`
+  (in both body and signature for `_*` / `_*_t` helpers; for a single-function
+  entry point without a wrapper, use `#[attune(dispatch, define(f32x8))]` with
+  `let token = Token::from_context();`).
 - `attuned!(gain_impl(plane, gain))` dispatches across those default tiers, best
   first via `summon()`, and falls back to scalar. Dispatch once around your
-  loop, as here, not inside it.
+  loop, as here, not inside it. On WASM, `Wasm128Token::summon()` reflects the
+  build's `-Ctarget-feature=+simd128` flag; engines without SIMD128 need a
+  separate scalar build.
 - Constructors ending in `_t` take the token as their first argument.
 
 The kernel is adapted from `zenfilters`;
 [Reusable generic kernels](https://imazen.github.io/archmage/magetypes/examples/generic-kernels/)
-links the production source. If you are upgrading, 0.9.30 deprecates the older
-constructor names (`splat`, `load`, …): the
-[migration guide](https://github.com/imazen/archmage/blob/main/docs/TOKEN-CONSTRUCTOR-MIGRATION.md)
-has the mapping.
+links the production source. Upgrading from older constructor names (`splat`, `load`, …)?
+See the [token constructor migration guide](https://github.com/imazen/archmage/blob/main/docs/TOKEN-CONSTRUCTOR-MIGRATION.md).
 
 ## Calling intrinsics directly
 
@@ -110,6 +120,7 @@ For code tied to one instruction set, write a proof wrapper per tier and let
 `attuned!` choose:
 
 ```rust
+#![forbid(unsafe_code)]
 use archmage::prelude::*;
 
 #[attune(import_intrinsics)]
@@ -132,22 +143,29 @@ assert_eq!(multiply(&[3.0; 8]), [6.0; 8]);
 ```
 
 - The `_v3_t` suffix tells `#[attune]` to emit a safe `X64V3Token` proof wrapper
-  that enables AVX2 + FMA features inside the inner implementation.
-- `import_intrinsics` brings the architecture's intrinsics into scope, with safe
-  loads and stores taking references instead of raw pointers.
+  that enables AVX2 + FMA features inside the inner implementation. Use
+  `#[attune(wrap, import_intrinsics)]` when you want to keep your own function
+  name (and add `cfg(avx512)` inside `#[attune(...)]` for AVX-512 functions
+  instead of a duplicate outer `#[cfg]`).
+- `import_intrinsics` brings the architecture's intrinsics into scope, shadowing
+  supported pointer-taking loads and stores with safe reference-based wrappers.
 - `attuned!(multiply(data), [_v3, _scalar])` calls `multiply_v3_t` where the CPU
   supports `v3` and `multiply_scalar_t` everywhere else.
 
-For helper functions called from code that already holds matching target
-features, mark them `#[attune(v3)]` (zero wrapper overhead; use
-`X64V3Token::from_context()` if you need a token inside the body). The
-[intrinsics browser](https://imazen.github.io/archmage/intrinsics/) shows which
-intrinsics each token unlocks.
+For **portable helpers** called inside a `#[attune(_*_t)]` or `#[attune(dispatch)]`
+kernel, mark the helper `#[attune(_*)]` (with `define(...)` if it takes or returns
+vectors) and call it with `attuned!(helper(...))` — see
+[Stay in Context](https://imazen.github.io/archmage/attunement/helpers/).
+Use single-tier `#[attune(v3)]` only for helpers called exclusively from V3 (or
+stronger) code (calling a V3-only helper from a portable family's scalar body
+fails with `E0133`); use `X64V3Token::from_context()` if a V3-only helper needs a
+token. The [intrinsics browser](https://imazen.github.io/archmage/intrinsics/)
+shows which intrinsics each token unlocks.
 
 ## Naming: `<name>_<tier>` and `<name>_<tier>_t`
 
-- Direct feature bodies end in `_<tier>` (`gain_impl_v3`) and are safe to call
-  only inside a function whose features already cover `<tier>`.
+- Direct feature bodies end in `_<tier>` (`helper_v3`) and are safe to call only
+  inside a function whose features already cover `<tier>`.
 - Proof wrappers end in `_<tier>_t` (`gain_impl_v3_t`) and take that tier's token
   as their first argument so any ordinary caller with a summoned token can call
   them safely.
@@ -156,26 +174,37 @@ Name your own functions the same way:
 
 - Leave `v3` out and write `gain_impl_v3_t` by hand, and `attuned!` still finds
   it in the same family.
-- Inside an annotated feature body, `attuned!(helper(…), [_v3, _scalar])`
-  resolves direct `_v3` helpers with no runtime probe and no token check.
+- Inside an annotated feature body, `attuned!(helper(…))` resolves direct `_<tier>`
+  helpers (`#[attune(_*)]`) with no runtime probe and no token check. If the
+  helper only generated `_t` proof wrappers (`#[attune(_*_t)]`), use `[_v3_t, …]`
+  or add `_*` (`#[attune(_*, _*_t)]`).
 - The suffix shows, at every call site, which CPU features a function needs.
 
 ## Which `#[attune]` form
 
 | You want | Write | Call it |
 |---|---|---|
-| One kernel with vector types, for every CPU | `#[attune(_*_t, define(f32x8))]` on `fn kernel(token: Token, …)` | `attuned!(kernel(…))` (or explicit tier list) |
-| A plain loop the compiler vectorizes per tier | `#[attune(dispatch)]` on `fn sum(data: &[f32]) -> f32` | `sum(data)` (macro writes the dispatcher) |
-| The intrinsics of one instruction set | `#[attune(import_intrinsics)]` on `fn kernel_v3_t(token: X64V3Token, …)` (or `#[attune(wrap)]`) | `attuned!(kernel(…), [_v3, _scalar])` |
-| A helper called inside SIMD code | `#[attune(v3)]` on `fn helper(…)` | `helper(…)` from a context covering `v3` |
-| An algorithm shared across widths/backends | [A generic helper](https://imazen.github.io/archmage/magetypes/examples/generic-kernels/): `#[inline(always)] fn helper<T: F32x8Backend>(token: T, …)` | `helper(token, …)` from a `#[attune]` kernel |
-| The tier chosen by hand | `X64V3Token::summon()` and an `if let` | `kernel_v3_t(token, …)` behind `#[cfg(target_arch = "x86_64")]`: [manual dispatch](https://imazen.github.io/archmage/archmage/dispatch/manual/) |
+| One portable vector kernel (no wrapper boilerplate) | `#[attune(dispatch, define(f32x8))]` on `fn kernel(data: &mut [f32])` with `let token = Token::from_context();` | `kernel(data)` |
+| Vector family with explicit proof entry points | `#[attune(_*_t, define(f32x8))]` on `fn kernel(token: Token, …)` | `attuned!(kernel(…))` (or explicit tier list) |
+| Plain elementwise loop the compiler vectorizes per tier | `#[attune(dispatch)]` on `fn scale(data: &mut [f32], k: f32)` | `scale(data, k)` |
+| Intrinsics of one instruction set | `#[attune(wrap, import_intrinsics)]` (or `_v3_t` suffix) on `fn kernel_v3_t(token: X64V3Token, …)` | `attuned!(kernel(…), [_v3, _scalar])` |
+| Portable helper called inside an `#[attune]` family | [`#[attune(_*, define(f32x8))]`](https://imazen.github.io/archmage/attunement/helpers/) on `fn helper(v: f32x8) -> f32x8` | `attuned!(helper(v))` inside the family |
+| Single-ISA helper called only inside V3 code | `#[attune(v3)]` on `fn helper(…)` | `helper(…)` from a V3-only body |
+| Algorithm shared across widths/backends | [A generic helper](https://imazen.github.io/archmage/magetypes/examples/generic-kernels/): `#[inline(always)] fn helper<T: F32x8Backend>(token: T, …)` | `helper(token, …)` from a `#[attune]` kernel |
+| Tier chosen by hand | `X64V3Token::summon()` and an `if let` | `kernel_v3_t(token, …)` behind `#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]`: [manual dispatch](https://imazen.github.io/archmage/archmage/dispatch/manual/) |
+
+**`#[cfg]` rule:** never put `#[cfg(target_arch = ...)]` or `target_feature = "sse2"`
+on `#[attune]` definitions or `use archmage::prelude::*` — `#[attune]` emits its
+own architecture and Cargo-feature guards (`cfg(avx512)`). Gate only manual calls
+to named `_v3_t` functions (using `#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]`
+so soft-float x86-64 targets also compile).
 
 Earlier attributes (`#[magetypes]`, `#[arcane]`, `#[rite]`, `#[autoversion]`,
 `incant!`) are superseded by `#[attune]` and `attuned!` and queued for
-deprecation in the next release; see [docs/ATTUNE.md](https://github.com/imazen/archmage/blob/main/docs/ATTUNE.md)
+deprecation in a later 0.9.x release (they remain warning-free in `0.9.34-beta.1`);
+see [docs/ATTUNE.md](https://github.com/imazen/archmage/blob/main/docs/ATTUNE.md)
 for the spelling-by-spelling migration table, [tokens and tiers](https://imazen.github.io/archmage/archmage/getting-started/tokens/),
-[testing every tier](https://imazen.github.io/archmage/archmage/testing/dispatch-testing/),
+[testing every tier with `archmage::testing::for_each_token_permutation`](https://imazen.github.io/archmage/archmage/testing/dispatch-testing/),
 and [AVX-512](https://imazen.github.io/archmage/archmage/advanced/avx512/).
 
 ## Features
@@ -193,26 +222,49 @@ AVX-512 is opt-in from your own crate. Give it an `avx512` feature:
 avx512 = ["archmage/avx512", "magetypes/avx512"]
 ```
 
-Then write the kernel with a 512-bit type (or use a per-tier width split to
-keep 8 lanes on V3/NEON/WASM) and list the gated AVX-512 tier explicitly:
+Then opt in `+v4(cfg(avx512))` with a 512-bit type (`#[attune(dispatch, ...)]`
+generates the dispatcher with no repeated call-site tier list):
 
-```text
-#[attune(_*_t, +v4(cfg(avx512)), define(f32x16))]
-attuned!(gain_impl(plane, gain), [_v4(cfg(avx512)), _v3, _neon, _wasm128, _scalar])
+```rust
+#![forbid(unsafe_code)]
+use archmage::prelude::*;
+
+#[attune(dispatch, +v4(cfg(avx512)), define(f32x16))]
+pub fn apply_gain_wide(plane: &mut [f32], gain: f32) {
+    let token = Token::from_context();
+    let factor = f32x16::splat_t(token, gain);
+    let (chunks, tail) = f32x16::partition_slice_mut_t(token, plane);
+    for chunk in chunks {
+        (f32x16::load_t(token, chunk) * factor).store(chunk);
+    }
+    for value in tail {
+        *value *= gain;
+    }
+}
+
+let mut plane = [2.0; 37];
+apply_gain_wide(&mut plane, 0.5);
+assert_eq!(plane, [1.0; 37]);
 ```
 
-The other tiers run the same `f32x16` as a polyfill: two 256-bit operations on
-AVX2, four 128-bit operations on NEON and WASM. In the two kernels we
-inspected, each polyfilled operation compiled to those native operations and
-nothing else ([assembly results](https://github.com/imazen/archmage/blob/main/benchmarks/polyfill_asm_2026-10-06.md)). The
-[magetypes README](https://github.com/imazen/archmage/tree/main/magetypes#avx-512)
-has the runnable example and what polyfills cost.
-
-Listing `v4` on an `f32x8` kernel does not widen it: `f32x8` stays eight lanes
-there.
+- **Crate feature required:** if your crate does not define an `avx512` feature
+  in `Cargo.toml`, `+v4(cfg(avx512))` silently omits the V4 arm (emitting only
+  an `unexpected_cfgs` warning).
+- **`no_std` and `f32x16`:** `f32x16` requires `magetypes/w512` (on by default).
+  If you disable default features for `no_std`, re-enable `features = ["w512"]`
+  on `magetypes`, or use a [per-tier width split](https://github.com/imazen/archmage/blob/main/docs/ATTUNE.md#per-tier-width-split)
+  with `attuned!(..., [_v4(cfg(avx512)), _v3, _neon, _wasm128, _scalar])` to keep
+  8 lanes on V3/NEON/WASM.
+- **Polyfills:** the other tiers run the same `f32x16` as two 256-bit operations
+  on AVX2 and four 128-bit operations on NEON and WASM. In the two kernels we
+  inspected, each polyfilled operation compiled to those native operations and
+  nothing else ([assembly results](https://github.com/imazen/archmage/blob/main/benchmarks/polyfill_asm_2026-10-06.md)).
+  The [magetypes README](https://github.com/imazen/archmage/tree/main/magetypes#avx-512)
+  has polyfill costs and benchmarks. Listing `v4` on an `f32x8` kernel does not
+  widen it: `f32x8` stays eight lanes there.
 
 [Installation](https://imazen.github.io/archmage/archmage/getting-started/installation/)
-has the `no_std` setup and the remaining features.
+has the `no_std` and WASM `-Ctarget-feature=+simd128` setup and remaining features.
 
 ## Safety
 
@@ -251,39 +303,35 @@ lists every `unsafe` in both crates.
   256-bit float and integer types. Narrower integer, f64, conversion and
   bitcast operations delegate to V3 (with AVX-512VL overrides where faster on
   `f32x4`/`f32x8`); 512-bit types use AVX-512.
-- Some floating-point results differ between backends. `mul_add_relaxed`
-  rounds once where the hardware fuses (x86 v3/v4, NEON) and twice on the scalar
-  backend and strict WASM; `mul_add_fused` rounds once everywhere, in software
-  where needed. `mul_add` is deprecated and becomes the fused form in 0.11. [ISA quirks and fixups](https://imazen.github.io/archmage/magetypes/isa-quirks/)
+- Some floating-point results differ between backends. `mul_add_fused` rounds
+  once everywhere (using software FMA where needed); `mul_add_relaxed` rounds
+  once where hardware fuses (x86 v3/v4, NEON), twice on scalar and strict WASM,
+  and is engine-dependent on WASM `relaxed-simd`. [ISA quirks and fixups](https://imazen.github.io/archmage/magetypes/isa-quirks/)
   lists every difference, and
   [Transcendentals](https://imazen.github.io/archmage/magetypes/math/transcendentals/)
   gives each function's domain and precision.
 
-## License
+## License & Support
+**Imazen-Supported:** Tier 1 — Core Production · **API (Semver):** Evolving
+
+Sustainably maintained by [Imazen](https://www.imazen.io). Our business, for the last 15 years, has been entirely focused on providing reliable OSS libraries, tools, and imaging servers to developers. Need our dual-licensed `zen*` codecs or imaging servers in closed-source or SaaS projects? One [All Products Pack](https://www.imazen.io/pricing) commercial-permissive license covers all of them (starting at $1 for qualifying startups/OSS).
 
 MIT OR Apache-2.0
 
-## Image tech I maintain
+## Part of the Imazen Ecosystem
 
 | | |
 |:--|:--|
-| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenbitmaps] · [heic] · [zentiff] · [zenpdf] · [zensvg] · [zenjp2] · [zenraw] · [ultrahdr] |
-| Codec internals | [zenjxl-decoder] · [jxl-encoder] · [zenrav1e] · [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] |
-| Compression | [zenflate] · [zenzop] · [zenzstd] |
-| Processing | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] |
-| Pixels & color | [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] |
-| Pipeline & framework | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zentract] |
-| Metrics | [zensim] · [fast-ssim2] · [butteraugli] · [zenmetrics] · [resamplescope-rs] |
-| Pickers & ML | [zenanalyze] · [zenpredict] · [zenpicker] |
-| Products | [Imageflow] image engine ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) |
+| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenjxl-decoder] · [jxl-encoder] · [zenbitmaps] · [zentiff] · [ultrahdr] |
+| Internals & compression | [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] · [zenav1-svt] · [zenflate] · [zenzstd] · [zenhash] |
+| Processing & color | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] · [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] · [zenyuv] · [lcms] |
+| Pipeline, metrics & ML | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zensim] · [zensim-regress] · [fast-ssim2] · [butteraugli] · [zenanalyze] · [zenpredict] · [zenpicker] · [zenanalyze-api] · [imazen-26] |
+| Rust foundations | **archmage** · [magetypes] · [magemath] · [enough] · [how-far] · [how-far-really] · [whereat] · [zenbench] · [winarm-cpufeatures] · [cargo-copter] · [cargo-read] |
+| Products & catalog | [Imageflow] ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) · [All 80+ crates & support tiers](https://www.imazen.io/open-source) · [All Products Pack](https://www.imazen.io/pricing) |
 
-<sub>¹ pure-Rust, `#![forbid(unsafe_code)]` codecs, as of 2026</sub>
+<sub>¹ 100% safe, pure-Rust codecs</sub>
 
-### General Rust awesomeness
-
-[zenbench] · **archmage** · [magetypes] · [magemath] · [enough] · [whereat] · [cargo-copter]
-
-[Open source](https://www.imazen.io/open-source) · [@imazen](https://github.com/imazen) · [@lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith)
+[Imazen Open Source](https://www.imazen.io/open-source) · [All Products Pack ($1+)](https://www.imazen.io/pricing) · [@imazen](https://github.com/imazen) · [@lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith)
 
 [zenjpeg]: https://github.com/imazen/zenjpeg
 [zenpng]: https://github.com/imazen/zenpng
@@ -291,54 +339,55 @@ MIT OR Apache-2.0
 [zengif]: https://github.com/imazen/zengif
 [zenavif]: https://github.com/imazen/zenavif
 [zenjxl]: https://github.com/imazen/zenjxl
-[zenbitmaps]: https://github.com/imazen/zenbitmaps
-[heic]: https://github.com/imazen/heic
-[zentiff]: https://github.com/imazen/zentiff
-[zenpdf]: https://github.com/imazen/zenpdf
-[zensvg]: https://github.com/imazen/zenextras
-[zenjp2]: https://github.com/imazen/zenextras
-[zenraw]: https://github.com/imazen/zenraw
-[ultrahdr]: https://github.com/imazen/ultrahdr
 [zenjxl-decoder]: https://github.com/imazen/zenjxl-decoder
 [jxl-encoder]: https://github.com/imazen/jxl-encoder
-[zenrav1e]: https://github.com/imazen/zenrav1e
+[zenbitmaps]: https://github.com/imazen/zenbitmaps
+[zentiff]: https://github.com/imazen/zenextras
+[ultrahdr]: https://github.com/imazen/ultrahdr
 [rav1d-safe]: https://github.com/imazen/rav1d-safe
-[zenavif-parse]: https://github.com/imazen/zenavif-parse
-[zenavif-serialize]: https://github.com/imazen/zenavif-serialize
+[zenavif-parse]: https://github.com/imazen/zenavif
+[zenavif-serialize]: https://github.com/imazen/zenavif
+[zenav1-svt]: https://github.com/imazen/zenav1-svt
 [zenflate]: https://github.com/imazen/zenflate
-[zenzop]: https://github.com/imazen/zenzop
 [zenzstd]: https://github.com/imazen/zenzstd
+[zenhash]: https://github.com/imazen/zenhash
 [zenresize]: https://github.com/imazen/zenresize
 [zenquant]: https://github.com/imazen/zenquant
 [zenblend]: https://github.com/imazen/zenblend
-[zenfilters]: https://github.com/imazen/zenfilters
+[zenfilters]: https://github.com/imazen/zenpipe
 [zensally]: https://github.com/imazen/zensally
 [zentone]: https://github.com/imazen/zentone
 [zenpixels]: https://github.com/imazen/zenpixels
 [zenpixels-convert]: https://github.com/imazen/zenpixels
 [linear-srgb]: https://github.com/imazen/linear-srgb
 [garb]: https://github.com/imazen/garb
+[zenyuv]: https://github.com/imazen/zenjpeg
+[lcms]: https://github.com/imazen/lcms
 [zenpipe]: https://github.com/imazen/zenpipe
 [zencodec]: https://github.com/imazen/zencodec
-[zencodecs]: https://github.com/imazen/zencodecs
-[zenlayout]: https://github.com/imazen/zenlayout
+[zencodecs]: https://github.com/imazen/zenpipe
+[zenlayout]: https://github.com/imazen/zenpipe
 [zennode]: https://github.com/imazen/zennode
 [zenwasm]: https://github.com/imazen/zenwasm
-[zentract]: https://github.com/imazen/zentract
 [zensim]: https://github.com/imazen/zensim
+[zensim-regress]: https://github.com/imazen/zensim
 [fast-ssim2]: https://github.com/imazen/fast-ssim2
 [butteraugli]: https://github.com/imazen/butteraugli
-[zenmetrics]: https://github.com/imazen/zenmetrics
-[resamplescope-rs]: https://github.com/imazen/resamplescope-rs
 [zenanalyze]: https://github.com/imazen/zenanalyze
 [zenpredict]: https://github.com/imazen/zenanalyze
 [zenpicker]: https://github.com/imazen/zenanalyze
-[zenbench]: https://github.com/imazen/zenbench
-[magetypes]: https://github.com/imazen/archmage/tree/main/magetypes
-[magemath]: https://github.com/imazen/archmage/tree/main/magemath
+[zenanalyze-api]: https://github.com/imazen/zenanalyze
+[imazen-26]: https://github.com/imazen/imazen-26
+[magetypes]: https://github.com/imazen/archmage
+[magemath]: https://github.com/imazen/archmage
 [enough]: https://github.com/imazen/enough
+[how-far]: https://github.com/imazen/how-far
+[how-far-really]: https://github.com/imazen/how-far
 [whereat]: https://github.com/lilith/whereat
+[zenbench]: https://github.com/imazen/zenbench
+[winarm-cpufeatures]: https://github.com/imazen/winarm-cpufeatures
 [cargo-copter]: https://github.com/imazen/cargo-copter
+[cargo-read]: https://github.com/imazen/cargo-read
 [Imageflow]: https://github.com/imazen/imageflow
 [Imageflow Server]: https://github.com/imazen/imageflow-dotnet-server
 [ImageResizer]: https://github.com/imazen/resizer

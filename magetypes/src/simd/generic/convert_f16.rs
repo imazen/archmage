@@ -89,7 +89,7 @@
 //!   emit different f16 NaN payloads (both valid quiet f16 NaNs) — the same
 //!   payload tolerance the software encode already documents.
 //!
-//! The hardware intrinsics are encapsulated behind `#[archmage::arcane]`
+//! The hardware intrinsics are encapsulated behind `#[archmage::attune(wrap)]`
 //! boundaries (which emit the `#[target_feature]` codegen region and a safe
 //! trampoline), so the slice functions stay safe to call from ordinary code
 //! and the module needs no module-level `unsafe`.
@@ -397,7 +397,7 @@ pub trait F16Convert: F32x4Convert {
 // one blanket impl and override it per type. Instead the blanket impl is
 // gated to exclude the arches that want a hardware path, and on those arches
 // each token gets an explicit impl. This keeps every `impl` block free of
-// `unsafe` — the hardware intrinsics live behind `#[arcane]` boundaries below.
+// `unsafe` — the hardware intrinsics live behind `#[attune(wrap)]` boundaries below.
 #[cfg(not(any(
     all(target_arch = "x86_64", target_feature = "sse2"),
     target_arch = "aarch64"
@@ -421,7 +421,7 @@ mod x86_dispatch {
 
     // F16C tier: x86-64-v3 lists `f16c` in its feature set, so `vcvtph2ps` /
     // `vcvtps2ph` are safe to execute under an `X64V3Token`. The conversions
-    // run inside `#[arcane]` boundaries (which emit the
+    // run inside `#[attune(wrap)]` boundaries (which emit the
     // `#[target_feature(enable = ...)]` codegen region), so they are sound to
     // call from cold, non-`target_feature` code — exactly how the public
     // slice entry points call them.
@@ -463,7 +463,7 @@ mod x86_dispatch {
 // override probes for `fp16` at runtime (`Arm64V2Token::summon()`); when it is
 // present the hardware kernel runs, otherwise the branchless software kernel
 // does. Both `impl` blocks stay free of `unsafe` — the intrinsics live behind
-// the `#[arcane]` boundaries below.
+// the `#[attune(wrap)]` boundaries below.
 //
 // The hardware kernels are compiled only on a toolchain where the
 // `stdarch_neon_f16` intrinsics are stable (Rust ≥ 1.94), selected by
@@ -617,7 +617,7 @@ fn neon_f16_encode_select(token: archmage::NeonToken, input: &[f32], output: &mu
 /// Hardware NEON-f16 decode kernel: `&[u16]` → `&mut [f32]` via `vcvt_f32_f16`.
 ///
 /// Compiled only on a toolchain where the `stdarch_neon_f16` intrinsics are
-/// stable (Rust ≥ 1.94, gated by `#[rustversion::since(1.94)]`). `#[arcane]`
+/// stable (Rust ≥ 1.94, gated by `#[rustversion::since(1.94)]`). `#[attune(wrap)]`
 /// wraps this in a `#[target_feature(enable = "neon,…,fp16")]` sibling (the
 /// `Arm64V2Token` tier enables `fp16`) and a safe `#[inline(always)]`
 /// trampoline, so it is sound to call from cold code while emitting the
@@ -658,7 +658,7 @@ fn neon_f16_decode_hw(token: archmage::Arm64V2Token, input: &[u16], output: &mut
 
 /// Hardware NEON-f16 encode kernel: `&[f32]` → `&mut [u16]` via `vcvt_f16_f32`
 /// (round-to-nearest-even — the only rounding mode the narrowing convert
-/// offers). See [`neon_f16_decode_hw`] for the `#[arcane]` / gating rationale.
+/// offers). See [`neon_f16_decode_hw`] for the `#[attune(wrap)]` / gating rationale.
 ///
 /// Bit-identical to the software kernel for every **finite and Inf** f32
 /// (verified over the f16-roundtrip grid + dense f32 sweep under QEMU); for a
@@ -703,7 +703,7 @@ fn neon_f16_encode_hw(token: archmage::Arm64V2Token, input: &[f32], output: &mut
 // hardware-quieted NaN decode), so the F16C↔software contract holds unchanged
 // on the 16-wide path (verified by the `x86_avx512f` parity tests). The 16-wide
 // kernels and the `summon()` probe are gated on the `avx512` cargo feature: the
-// AVX-512 intrinsics inside `#[arcane]` require it (archmage emits a
+// AVX-512 intrinsics inside `#[attune(wrap)]` require it (archmage emits a
 // `compile_error!` for a V4 token without `avx512`).
 
 /// `avx512` build: summon the best tier (16-wide AVX-512F when the CPU proves a
@@ -759,14 +759,13 @@ fn f16c_encode_select(token: archmage::X64V3Token, input: &[f32], output: &mut [
 /// remainder (< 16 lanes) drops to the V3 F16C path (`token.v3()`), which
 /// handles the 8- and 4-wide chunks and the scalar tail.
 ///
-/// `#[arcane]` emits the `#[target_feature(enable = "...,avx512f,...")]`
+/// `#[attune(wrap)]` emits the `#[target_feature(enable = "...,avx512f,...")]`
 /// codegen region and a safe trampoline (so it is sound to call from cold
 /// code). Bit-identical to the F16C 8-wide path — and therefore to the
 /// branchless software kernel — for every finite, subnormal, and infinite
 /// f16; NaN inputs take the same hardware quieting `vcvtph2ps` already
 /// documents. Compiled only with the `avx512` cargo feature.
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-#[archmage::attune(wrap, import_intrinsics)]
+#[archmage::attune(wrap, cfg(avx512), import_intrinsics)]
 fn f16c_decode_v4(token: archmage::X64V4Token, input: &[u16], output: &mut [f32]) {
     let (in16, in_rest) = input.as_chunks::<16>();
     let (out16, out_rest) = output.as_chunks_mut::<16>();
@@ -783,10 +782,9 @@ fn f16c_decode_v4(token: archmage::X64V4Token, input: &[u16], output: &mut [f32]
 
 /// AVX-512F encode kernel: `&[f32]` → `&mut [u16]` using `vcvtps2ph` widened to
 /// 512 bits (`_mm512_cvtps_ph`, round-to-nearest-even, 16 f32 → 16 f16 per
-/// instruction). See [`f16c_decode_v4`] for the `#[arcane]` / gating rationale.
+/// instruction). See [`f16c_decode_v4`] for the `#[attune(wrap)]` / gating rationale.
 /// The remainder drops to the V3 F16C path for bit-identity.
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-#[archmage::attune(wrap, import_intrinsics)]
+#[archmage::attune(wrap, cfg(avx512), import_intrinsics)]
 fn f16c_encode_v4(token: archmage::X64V4Token, input: &[f32], output: &mut [u16]) {
     let (in16, in_rest) = input.as_chunks::<16>();
     let (out16, out_rest) = output.as_chunks_mut::<16>();
@@ -804,18 +802,17 @@ fn f16c_encode_v4(token: archmage::X64V4Token, input: &[f32], output: &mut [u16]
 
 /// F16C decode kernel: `&[u16]` → `&mut [f32]` using `vcvtph2ps`.
 ///
-/// `#[arcane]` wraps this in a `#[target_feature(enable = "...")]` sibling
+/// `#[attune(wrap)]` wraps this in a `#[target_feature(enable = "...")]` sibling
 /// and a safe `#[inline(always)]` trampoline, so it is sound to call from
 /// cold code while still emitting the F16C instruction inside a
 /// feature-enabled codegen region. Processes 8 lanes per `_mm256_cvtph_ps`,
 /// then 4 per `_mm_cvtph_ps`, then a scalar tail through the software kernel.
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
 #[archmage::attune(wrap, import_intrinsics)]
 fn f16c_decode_v3(token: archmage::X64V3Token, input: &[u16], output: &mut [f32]) {
     // Memory ops use archmage's safe `safe_unaligned_simd` re-exports (loads
     // take `&[T; N]`, stores take `&mut [T; N]`) — no raw pointers, no
     // `unsafe`. The conversion intrinsics are value ops, safe inside the
-    // `#[arcane]` `#[target_feature]` region.
+    // `#[attune(wrap)]` `#[target_feature]` region.
     let (in8, in_rest) = input.as_chunks::<8>();
     let (out8, out_rest) = output.as_chunks_mut::<8>();
     for (inp, out) in in8.iter().zip(out8.iter_mut()) {
@@ -840,8 +837,7 @@ fn f16c_decode_v3(token: archmage::X64V3Token, input: &[u16], output: &mut [f32]
 }
 
 /// F16C encode kernel: `&[f32]` → `&mut [u16]` using `vcvtps2ph` with
-/// round-to-nearest-even. See [`f16c_decode_v3`] for the `#[arcane]` rationale.
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+/// round-to-nearest-even. See [`f16c_decode_v3`] for the `#[attune(wrap)]` rationale.
 #[archmage::attune(wrap, import_intrinsics)]
 fn f16c_encode_v3(token: archmage::X64V3Token, input: &[f32], output: &mut [u16]) {
     let (in8, in_rest) = input.as_chunks::<8>();

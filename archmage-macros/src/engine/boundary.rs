@@ -150,6 +150,8 @@ pub(crate) fn expand(
         args.shared.import_intrinsics,
         &features,
         token_type_name.unwrap_or("an AVX-512 token"),
+        target_arch,
+        args.shared.cfg_feature.as_deref(),
     ) {
         return err;
     }

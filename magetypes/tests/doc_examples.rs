@@ -1335,3 +1335,45 @@ mod zenwebp_complete_chain {
         }
     }
 }
+
+// ============================================================================
+// attunement/helpers.md — Vector helpers with define(...) in signatures
+// ============================================================================
+mod attune_define_signatures {
+    use archmage::prelude::*;
+
+    #[attune(_*, define(f32x8))]
+    fn affine_vec(token: Token, v: f32x8, scale: f32, bias: f32) -> f32x8 {
+        v * f32x8::splat_t(token, scale) + f32x8::splat_t(token, bias)
+    }
+
+    #[attune(_*, define(f32x8))]
+    fn clamp_nonneg(v: f32x8) -> f32x8 {
+        let zero = f32x8::zero_t(Token::from_context());
+        v.max(zero)
+    }
+
+    #[attune(dispatch, define(f32x8))]
+    fn apply_affine_clamped(values: &mut [f32], scale: f32, bias: f32) {
+        let token = Token::from_context();
+        let (chunks, tail) = f32x8::partition_slice_mut_t(token, values);
+        for chunk in chunks {
+            let v = f32x8::load_t(token, chunk);
+            let out = attuned!(clamp_nonneg(attuned!(affine_vec(token, v, scale, bias))));
+            out.store(chunk);
+        }
+        for x in tail {
+            *x = (*x * scale + bias).max(0.0);
+        }
+    }
+
+    #[test]
+    fn vector_helpers_with_define_in_signature() {
+        let mut buf = [-2.0, -1.0, 0.0, 0.5, 1.0, 2.0, 3.0, 4.0, -3.0, 1.5, 5.0];
+        apply_affine_clamped(&mut buf, 2.0, 1.0);
+        assert_eq!(
+            buf,
+            [0.0, 0.0, 1.0, 2.0, 3.0, 5.0, 7.0, 9.0, 0.0, 4.0, 11.0]
+        );
+    }
+}

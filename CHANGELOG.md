@@ -1,5 +1,7 @@
 # Changelog
 
+[![commits since latest release](https://img.shields.io/github/commits-since/imazen/archmage/latest?style=flat-square)](https://github.com/imazen/archmage/releases)
+
 Stable `0.9.31` includes both published betas and the follow-up fixes below.
 The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 `0.9.31-beta.2` entries changes since `0.9.31-beta.1`. The earlier
@@ -12,7 +14,7 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 #### QUEUED DEPRECATIONS (next 0.9.x)
 
 - Use `SimdToken::summon()` instead of `SimdToken::attempt()` and `SimdToken::try_new()`.
-- Use `#[attune]`, `attuned!`, and `reattune!` instead of re-exported legacy macros `#[arcane]`, `#[rite]`, `#[magetypes]`, `#[autoversion]`, `incant!`, `dispatch_variant!`, `#[simd_fn]`, `simd_route!`, `#[token_target_features]`, and `#[token_target_features_boundary]` (`0.9.33` keeps all legacy spellings warning-free).
+- Use `#[attune]`, `attuned!`, and `reattune!` instead of re-exported legacy macros `#[arcane]`, `#[rite]`, `#[magetypes]`, `#[autoversion]`, `incant!`, `dispatch_variant!`, `#[simd_fn]`, `simd_route!`, `#[token_target_features]`, and `#[token_target_features_boundary]` (`0.9.34-beta.1` keeps all legacy spellings warning-free).
 
 #### QUEUED BREAKING CHANGES
 
@@ -21,6 +23,18 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 - Use `X64V1Token` instead of `Sse2Token` and `X64V3Token` (or `Desktop64`) instead of `Avx2FmaToken` — remove deprecated token type aliases (deprecated since 0.9.9).
 - Use `Token::from_context()` (or `SimdToken::summon()` for runtime detection) instead of `forge_token_dangerously()` — remove `forge_token_dangerously()` across all concrete, stub, and scalar tokens (deprecated since 0.9.29).
 - Planned 0.10: add "adx" and "sha" target features to `X64V3GfniCryptoToken`, `X64V4xToken`, and `Avx512Fp16Token` to match real shipping CPUs at those tiers (Alder Lake+, Ice Lake+, Sapphire Rapids+, Zen 4+); deferred from 0.9.x because adding required `#[target_feature]` gates breaks semver on existing `from_context` and `magetypes` `from_raw` signatures (#174).
+
+### [0.9.34-beta.1] - 2026-12-03
+
+#### Fixed
+
+- Preserve token-testing lock ownership after a recursive `lock_token_testing()` refusal and restore token availability cleanly when a `for_each_token_permutation()` callback panics (#246, #238).
+
+#### Changed
+
+- Pin matching `archmage-macros = "=0.9.34-beta.1"`.
+- Derive `testing` token-slot descendant tables directly from the `token-registry.toml` DAG and single-source cached native `summon()` / cold-detect templates (#227, #231).
+- Document `IntoConcreteToken::try_v3` alongside `.v3()` and `as_x64v3()` in the crate overview (#244).
 
 ### [0.9.33] - 2026-11-22
 
@@ -87,15 +101,6 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 
 ### [Unreleased]
 
-#### Fixed
-
-- Reject receiver-only `_self = Type` proof discovery on explicitly typed receivers (`self: &Type`, `self: Box<Type>`, etc.) so an unrelated receiver type cannot enter a native `#[target_feature]` body without holding the declared proof token (#211).
-- Check callee shadowing against the emitted `format_ident!` callee identifier (stripping `r#` on raw-ident function names such as `fn r#move`) instead of a `format!`-rendered string (#211).
-
-#### Changed
-
-- Optimize `archmage-macros` hot paths: emit `#[inline]` / `#[target_feature]` / `#[allow]` / `::archmage::*` token paths directly without `parse_quote!` / `syn::parse_str`, generate `known_token_str` / `known_trait_str` from `token-registry.toml`, inspect `_self = Type` without cloning `syn::Signature`, and avoid body clones in `#[attune]` proof wrappers (#211, #176).
-
 #### QUEUED DEPRECATIONS (next 0.9.x)
 
 - Use `#[attune]`, `attuned!`, and `reattune!` instead of legacy `#[arcane]`, `#[rite]`, `#[magetypes]`, `#[autoversion]`, `incant!`, `dispatch_variant!`, `#[simd_fn]`, `simd_route!`, `#[token_target_features]`, and `#[token_target_features_boundary]`:
@@ -112,6 +117,24 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 - Use `attuned!(..., using(token))`, `#[attune(_*)]` context forwarding, or direct `IntoConcreteToken` dispatch — deprecate and remove `incant!` passthrough mode (`with token`).
 - Require explicit `scalar` or `default` in `incant!` tier lists (currently auto-appended with a deprecation warning).
 - Require explicit `tier(cfg(feature))` syntax — remove implicit `cfg_feature` auto-gating on `v4`/`v4x` in legacy macros.
+
+### [0.9.34-beta.1] - 2026-12-03
+
+#### Added
+
+- Specialize `#[attune(..., define(f32x8, ...))]` vector type aliases in function signatures (`_*`, `_*_t`, and single-tier direct bodies) as well as function bodies, with a clear diagnostic if a tier-specific `define(...)` type is placed on a `dispatch` signature.
+
+#### Fixed
+
+- Guard the missing-`archmage/avx512` `import_intrinsics` compile error behind the caller's own `#[cfg(...)]` when `cfg(avx512)` (or another `cfg(feature)`) is specified on `#[attune(wrap, cfg(avx512), import_intrinsics)]` or `#[attune(v4, cfg(avx512), import_intrinsics)]`, removing the need for duplicate outer `#[cfg(...)]` attributes while still erroring if the caller enables their feature without forwarding `archmage/avx512`.
+- Reject receiver-only `_self = Type` proof discovery on explicitly typed receivers (`self: &Type`, `self: Box<Type>`, etc.) so an unrelated receiver type cannot enter a native `#[target_feature]` body without holding the declared proof token (#211).
+- Check callee shadowing against the emitted `format_ident!` callee identifier (stripping `r#` on raw-ident function names such as `fn r#move`) instead of a `format!`-rendered string, and handle raw-ident proof parameter names cleanly (#211, #238).
+- Resolve nightly `clippy::unnecessary_to_owned` warnings in `tiers.rs` and macro tests (#222, #248).
+
+#### Changed
+
+- Optimize `archmage-macros` hot paths: emit `#[inline]` / `#[target_feature]` / `#[allow]` / `::archmage::*` token paths directly without `parse_quote!` / `syn::parse_str`, generate `known_token_str` / `known_trait_str` from `token-registry.toml`, inspect `_self = Type` without cloning `syn::Signature`, and avoid body clones in `#[attune]` proof wrappers (#211, #176).
+- Emit nested `#[autoversion]` variants inline (dropping the token postpass), share dispatch-presence and macro-call scanning across rewriters, and keep parsed legacy tier entries structured (#224, #225, #230).
 
 ### [0.9.33] - 2026-11-22
 
@@ -208,6 +231,18 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 
 - None currently queued.
 
+### [0.1.2-beta.1] - 2026-12-03
+
+#### Fixed
+
+- Use token-backed hardware FMA (`f64x2::mul_add_relaxed`) in `std` `Highp` `powf` scalar and slice-tail paths instead of `f64::mul_add`, remove the broken `in_context` bypass that skipped `#[attune(wrap)]` for plain baseline x86_64 callers holding a token, and replace `FnMut::call_mut` in `eval_slice_loop` with a zero-overhead `HighpChunk` trait (`5.7×–14.7×` faster AVX-512 `Highp` `powf` slices and scalar tails on Zen 5, `0` `libm::fma`/`call_mut`/`___simd_inner_*` calls) (#243, #249).
+
+#### Changed
+
+- Require matching `archmage = "0.9.34-beta.1"` and `magetypes = "0.9.34-beta.1"`.
+- Cut LLVM IR fan-out across all five families (`powf`, `expf`, `logf`, `log1pf`, `cbrtf`) with zero public API changes: remove separate `Plan::V4x` / `_v4x_t` kernels (`X64V4xToken` dispatches through `Plan::V4`), route narrow 4/8-lane `V4` calls through `V3`, prune unreachable tiers/backends/ops via `const fn plan::token_tier<T>()` and `if const`, and add single-lane `v3_scalar`/`neon_scalar`/`wasm_scalar` `Highp` paths. Reduces `magemath --lib --release` IR by `38.8%` (`58,855 → 36,012` lines), budget-consumer `magemath` IR by `65.4%` (`345,313 → 119,427`), `release-consumer` symbols by `60.7%` (`262 → 103`) and compile time by `25.7%`, and `debug-unit-tests` peak RSS by `35.8%` (`738.4 → 474.2 MiB`), while keeping AVX-512 codegen instruction-identical across `powf`/`expf`/`logf`/`log1pf`/`cbrtf_lowp` (`cbrtf_midp` `v4x` slice `+3.2%–+3.7%` from using AVX512-BW `vpmaddwd+vpaddd` instead of AVX512-VNNI `vpdpwssd`) (#245, #250).
+- Unify internal dispatch `Plan`, migrate internal macros to `#[attune]`, replace nested graph macros with generic Rust functions, share option-word enum codecs and BF16 range decoding, and remove dead WASM FMA helpers (#212, #213, #223, #226).
+
 ### [0.1.1] - 2026-11-22
 
 #### Changed
@@ -252,6 +287,17 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 - Planned magetypes 0.10: reserve short constructor names for matching feature contexts; `_t(token, ...)` provides the explicit-token spelling in 0.9 and remains supported in 0.10 (772ef504).
 - Remove the six no-op `*_midp_precise` aliases (`exp2`/`exp`/`ln`/`log2`/`log10`/`pow` — use `*_midp`, or `magemath` `.admit_subnormals()`); `cbrt_midp_precise` stays because it performs real denormal and range rescaling.
 - Planned magetypes 0.10: switch polyfilled wide float `reduce_add` (`X64V3Token` `f32x16`/`f64x8`, `NeonToken` `f32x16`/`f64x8`, and `Wasm128Token` `f64x4`/`f32x16`/`f64x8`) from per-chunk horizontal reductions plus scalar addition to lane-wise vector folding (`sub_reduce_tree!`, performing one horizontal reduction instead of 2 or 4, matching native AVX-512 and NEON/WASM `f32x8`). Deferred from 0.9.x because changing float association alters rounding near cancellation (e.g. `[1e20, 1.0, ..., -1e20]`) and can overflow opposite-sign extreme pairs across sub-vectors (`[MAX, -MAX, ..., MAX, -MAX]` → `+inf + -inf = NaN`).
+
+### [0.9.34-beta.1] - 2026-12-03
+
+#### Fixed
+
+- Use `vpminnmq_f64` / `vpmaxnmq_f64` for NEON `f64x2` `reduce_min` and `reduce_max` so NaN lanes propagate consistently with IEEE `minNum`/`maxNum` semantics (#239).
+
+#### Changed
+
+- Require matching `archmage = "0.9.34-beta.1"`.
+- Replace generated W512 and NEON/WASM W256 polyfills with hand-written `polyfill.rs`, strip redundant `#[attune]` boundaries on polyfilled ops, migrate internal `#[arcane]` boundaries to `#[attune(wrap)]`, gate `w512` impls at module declaration, and finish uniform `from_fn` cleanup in `scalar.rs` (#215, #218, #219, #220, #221, #228).
 
 ### [0.9.33] - 2026-11-22
 
@@ -401,6 +447,23 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 #### QUEUED BREAKING CHANGES
 
 (none)
+
+### [0.9.34-beta.1] - 2026-12-03
+
+#### Added
+
+- Add `--std-highp-fma` CI codegen witness in `xtask/magemath_codegen.py` and `.github/workflows/ci.yml` enforcing inline hardware FMA and zero `libm::fma`/`call_mut`/`___simd_inner_*` calls on `std` x86_64 `Highp` `powf` scalar and slice-tail entry points (#243, #249).
+- Complete systematic behavioral test coverage across `magetypes`, `magemath`, `archmage`, and `xtask`, tighten carelessly loose test expectations, and add `assets/icon.svg`, adaptive Viridian spec plate, green-only badges, and zero-noise QA (`codecov.yml` `comment: false`, `codeql.yml`, `scorecard.yml`) (#238, #240).
+
+#### Changed
+
+- Split `xtask/src/main.rs` into focused command modules, retire the legacy CSV intrinsic regex scanner in favor of `rustc` + targeted AST soundness guards, and unify backend trait and scalar/NEON/WASM/x86 emitter code generation (#214, #216, #217, #229, #232–#237).
+- Teach `xtask generate` (`strip_readme_for_crates`) to strip inline H1 badges and `<!-- crates.io:skip-start -->`..`<!-- crates.io:skip-end -->` blocks when rendering `README.crates.md`.
+- Update package and documentation install examples to `0.9.34-beta.1` / `magemath 0.1.2-beta.1`.
+
+#### Fixed
+
+- Resolve remaining nightly `clippy::unnecessary_to_owned` warnings in `xtask/src/registry.rs` (#222, #248).
 
 ### [0.9.33] - 2026-11-22
 
