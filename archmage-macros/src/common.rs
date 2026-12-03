@@ -799,12 +799,22 @@ pub(crate) fn parse_shared_option(
 /// The error for `import_intrinsics` with AVX-512 features when archmage was
 /// built without its `avx512` feature: the 512-bit safe memory wrappers are
 /// missing, so `_mm512_loadu_ps` would resolve to the pointer-taking intrinsic.
+///
+/// When the annotated item carries an explicit `cfg(<feature>)` gate (for
+/// example `#[attune(wrap, cfg(avx512), import_intrinsics)]` or
+/// `#[attune(_v4_t(cfg(avx512)), import_intrinsics)]`), the `compile_error!` is
+/// placed behind the same `#[cfg(...)]` guard so builds with the caller's
+/// feature disabled compile cleanly without needing a duplicate outer `#[cfg]`,
+/// while enabling the caller's feature without forwarding `archmage/avx512`
+/// still produces the actionable diagnostic.
 #[cfg(not(feature = "avx512"))]
 pub(crate) fn avx512_import_error(
     sig: &Signature,
     import_intrinsics: bool,
     features: &[&str],
     token_desc: &str,
+    target_arch: Option<&str>,
+    cfg_feature: Option<&str>,
 ) -> Option<proc_macro2::TokenStream> {
     if !import_intrinsics || !features.iter().any(|f| f.starts_with("avx512")) {
         return None;
@@ -818,7 +828,13 @@ pub(crate) fn avx512_import_error(
          Without it, 512-bit safe memory ops (_mm512_loadu_ps etc.) are not available.\n\
          If you only need value intrinsics (no memory ops), remove `import_intrinsics`."
     );
-    Some(syn::Error::new_spanned(sig, msg).to_compile_error())
+    let err = syn::Error::new_spanned(sig, msg).to_compile_error();
+    if cfg_feature.is_some() {
+        let guard = gen_cfg_guard(target_arch, cfg_feature);
+        Some(quote!(#guard #err))
+    } else {
+        Some(err)
+    }
 }
 
 #[cfg(feature = "avx512")]
@@ -827,6 +843,8 @@ pub(crate) fn avx512_import_error(
     _import_intrinsics: bool,
     _features: &[&str],
     _token_desc: &str,
+    _target_arch: Option<&str>,
+    _cfg_feature: Option<&str>,
 ) -> Option<proc_macro2::TokenStream> {
     None
 }
