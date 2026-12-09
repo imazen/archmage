@@ -217,29 +217,68 @@ fn generate_intrinsics_reexport_modules() -> Result<()> {
     Ok(())
 }
 
+/// Transform a GitHub `README.md` into the crates.io `README.crates.md`.
+///
+/// Strips inline badge rows on the H1 heading (` [![...`) and omits any
+/// `<!-- crates.io:skip-start -->` .. `<!-- crates.io:skip-end -->` blocks so
+/// version-pinned crates.io pages do not show HEAD-only status badges.
+fn strip_readme_for_crates(source: &str) -> Result<String> {
+    let mut out = String::with_capacity(source.len());
+    let mut saw_h1 = false;
+    let mut skipping = false;
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if !saw_h1 && line.starts_with("# ") {
+            saw_h1 = true;
+            let stripped = line.split_once(" [![").map_or(line, |(head, _)| head);
+            out.push_str(stripped);
+            out.push('\n');
+            continue;
+        }
+        if trimmed == "<!-- crates.io:skip-start -->" {
+            skipping = true;
+            continue;
+        }
+        if trimmed == "<!-- crates.io:skip-end -->" {
+            skipping = false;
+            continue;
+        }
+        if skipping {
+            continue;
+        }
+        if trimmed.is_empty() && out.ends_with("\n\n") {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    if !saw_h1 {
+        bail!("README needs a title line");
+    }
+    if skipping {
+        bail!("README has unterminated <!-- crates.io:skip-start --> block");
+    }
+    Ok(out)
+}
+
 /// Generate all artifacts: SIMD types, macro registry, and documentation
 pub(crate) fn generate_all() -> Result<()> {
-    // crates.io uses the same README body with the existing badge-free title.
-    for (name, directory) in [("archmage", "."), ("magetypes", "magetypes")] {
+    // crates.io uses the same README body with HEAD badges stripped.
+    for directory in [".", "magetypes"] {
         let source = fs::read_to_string(format!("{directory}/README.md"))?;
-        let (_, body) = source
-            .split_once('\n')
-            .context("README needs a title line")?;
-        fs::write(
-            format!("{directory}/README.crates.md"),
-            format!("# {name}\n{body}"),
-        )?;
+        let rendered = strip_readme_for_crates(&source)
+            .with_context(|| format!("failed to render {directory}/README.crates.md"))?;
+        fs::write(format!("{directory}/README.crates.md"), rendered)?;
     }
 
     // Keep the website's complete reference in sync with the owning guide.
-    // Release-validation history stays in the repository, outside the user guide.
     let guide = fs::read_to_string("docs/ATTUNE.md")?;
     let (_, body) = guide
         .split_once('\n')
         .context("attune guide needs a title")?;
-    let (reference, _) = body
+    let reference = body
         .split_once("\n## Beta scope and validation")
-        .context("attune guide needs its release-validation boundary")?;
+        .map_or(body, |(r, _)| r);
     fs::write(
         "docs/site/content/attunement/reference.md",
         format!(
@@ -526,4 +565,41 @@ pub(crate) use dispatch::*;
     println!("  - Reference docs: docs/*.md");
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_readme_for_crates;
+
+    #[test]
+    fn strip_readme_handles_inline_h1_badges() {
+        let src = "# magetypes [![CI](https://example.com/ci.svg)](https://example.com)\n\nBody\n";
+        assert_eq!(
+            strip_readme_for_crates(src).unwrap(),
+            "# magetypes\n\nBody\n"
+        );
+    }
+
+    #[test]
+    fn strip_readme_preserves_icon_h1_and_drops_skip_blocks() {
+        let src = "\
+# <img src=\"https://example.com/icon.svg\" width=\"32\" height=\"32\" alt=\"\"> archmage
+
+<!-- crates.io:skip-start -->
+[![CI](https://example.com/ci.svg)](https://example.com)
+<!-- crates.io:skip-end -->
+
+<picture>plate</picture>
+";
+        assert_eq!(
+            strip_readme_for_crates(src).unwrap(),
+            "# <img src=\"https://example.com/icon.svg\" width=\"32\" height=\"32\" alt=\"\"> archmage\n\n<picture>plate</picture>\n"
+        );
+    }
+
+    #[test]
+    fn strip_readme_rejects_unterminated_skip_block() {
+        let src = "# archmage\n\n<!-- crates.io:skip-start -->\nbadge\n";
+        assert!(strip_readme_for_crates(src).is_err());
+    }
 }

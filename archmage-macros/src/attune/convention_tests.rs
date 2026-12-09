@@ -400,3 +400,144 @@ fn suppress_const_test_controls_token_assertion_on_proof_boundaries() {
     .unwrap_err();
     assert!(direct_err.to_string().contains("requires a proof wrapper"));
 }
+
+#[test]
+fn define_specializes_vector_types_in_direct_and_proof_signatures() {
+    let functions = expand(
+        quote!(_*, _*_t, define(f32x8, i32x8)),
+        quote!(
+            fn step(token: Token, v: f32x8, mask: &i32x8) -> (f32x8, Option<f32x8>) {
+                let _ = (token, mask);
+                (v, Some(v))
+            }
+        ),
+    );
+    for (name, token) in [
+        ("step_v3", "X64V3Token"),
+        ("step_v3_t", "X64V3Token"),
+        ("step_neon", "NeonToken"),
+        ("step_neon_t", "NeonToken"),
+        ("step_wasm128", "Wasm128Token"),
+        ("step_wasm128_t", "Wasm128Token"),
+        ("step_scalar", "ScalarToken"),
+        ("step_scalar_t", "ScalarToken"),
+    ] {
+        let f = functions
+            .iter()
+            .find(|f| f.sig.ident == name)
+            .unwrap_or_else(|| panic!("missing {name}"));
+        let sig = f.sig.to_token_stream().to_string();
+        assert!(
+            sig.contains(&format!(
+                ":: magetypes :: simd :: generic :: f32x8 < :: archmage :: {token} >"
+            )),
+            "{name}: {sig}"
+        );
+        assert!(
+            sig.contains(&format!(
+                "& :: magetypes :: simd :: generic :: i32x8 < :: archmage :: {token} >"
+            )),
+            "{name}: {sig}"
+        );
+    }
+
+    // Single concrete direct tier also specializes its signature.
+    let single = expand(
+        quote!(v3, define(f32x8)),
+        quote!(
+            fn single_v3(v: f32x8) -> f32x8 {
+                v
+            }
+        ),
+    );
+    let sig = single[0].sig.to_token_stream().to_string();
+    assert!(
+        sig.contains(":: magetypes :: simd :: generic :: f32x8 < :: archmage :: X64V3Token >"),
+        "{sig}"
+    );
+
+    // Already-genericized `f32x8<Token>` is not double-wrapped.
+    let explicit = expand(
+        quote!(_*, define(f32x8)),
+        quote!(
+            fn explicit(v: f32x8<Token>) -> f32x8<Token> {
+                v
+            }
+        ),
+    );
+    let sig = explicit
+        .iter()
+        .find(|f| f.sig.ident == "explicit_v3")
+        .unwrap()
+        .sig
+        .to_token_stream()
+        .to_string();
+    assert!(sig.contains("f32x8 < :: archmage :: X64V3Token >"), "{sig}");
+    assert!(!sig.contains(":: magetypes :: simd :: generic ::"), "{sig}");
+
+    // Dispatchers cannot expose tier-specific `define(...)` types in their signature.
+    let dispatch_err = super::expand(
+        quote!(dispatch, define(f32x8)),
+        quote!(
+            fn bad(v: f32x8) -> f32x8 {
+                v
+            }
+        ),
+    )
+    .unwrap_err();
+    assert!(
+        dispatch_err.to_string().contains("tier-specific"),
+        "{dispatch_err}"
+    );
+
+    // Dispatchers using `define(...)` only in the body continue to expand normally.
+    let dispatch_ok = expand(
+        quote!(dispatch, define(f32x8)),
+        quote!(
+            pub fn ok(data: &mut [f32]) {
+                let _ = data;
+            }
+        ),
+    );
+    assert!(dispatch_ok.iter().any(|f| f.sig.ident == "ok"));
+}
+
+#[test]
+fn cfg_gated_avx512_import_intrinsics_guards_its_diagnostic() {
+    let wrapped = super::expand(
+        quote!(wrap, cfg(avx512), import_intrinsics),
+        quote!(
+            fn wide(token: X64V4Token) {
+                let _ = token;
+            }
+        ),
+    )
+    .unwrap();
+    let wrapped_str = wrapped.to_string();
+    let direct = super::expand(
+        quote!(v4, cfg(avx512), import_intrinsics),
+        quote!(
+            fn wide_direct() {}
+        ),
+    )
+    .unwrap();
+    let direct_str = direct.to_string();
+    // Both parse as valid Rust items either way.
+    syn::parse2::<syn::File>(wrapped).unwrap();
+    syn::parse2::<syn::File>(direct).unwrap();
+    if cfg!(feature = "avx512") {
+        assert!(!wrapped_str.contains("compile_error"), "{wrapped_str}");
+        assert!(!direct_str.contains("compile_error"), "{direct_str}");
+    } else {
+        // Without archmage/avx512, the compile_error is placed behind the
+        // caller's cfg(feature = "avx512") guard so default builds succeed.
+        assert!(
+            wrapped_str.contains("feature = \"avx512\"") && wrapped_str.contains("compile_error"),
+            "{wrapped_str}"
+        );
+        assert!(
+            direct_str.contains("feature = \"avx512\"") && direct_str.contains("compile_error"),
+            "{direct_str}"
+        );
+    }
+}

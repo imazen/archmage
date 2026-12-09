@@ -165,6 +165,13 @@ fn direct(
             token_path.as_ref().expect("family requires token_path"),
         )?;
     }
+    if !args.options.defines.is_empty() {
+        specialize_defines_in_sig(
+            &mut input.sig,
+            &args.options.defines,
+            token_path.as_ref().expect("defines require token_path"),
+        );
+    }
     let function = crate::engine::feature::emit(input, &options, inline, true, context)
         .unwrap_or_else(|diagnostic| diagnostic);
     // A single raw context preserves the written signature and identifiers.
@@ -268,6 +275,15 @@ fn family(mut input: LightFn, args: Args) -> syn::Result<TokenStream> {
         return Err(syn::Error::new_spanned(
             ty,
             "a dispatcher cannot combine distinct opaque return types; return a named type or generate direct variants only",
+        ));
+    }
+    if args.dispatcher.is_some()
+        && !args.options.defines.is_empty()
+        && let Some(span) = find_define_in_sig(&input.sig, &args.options.defines)
+    {
+        return Err(syn::Error::new(
+            span,
+            "define(...) types are tier-specific and cannot appear in a dispatcher signature; take slices or arrays on the dispatcher, or emit _* / _*_t helpers instead",
         ));
     }
     let rebinds = rename_non_ident_params(&mut input.sig);
@@ -428,6 +444,9 @@ fn proof_entry(
         return Ok(error);
     }
     specialize_syntax(&mut sig, &token)?;
+    if !args.options.defines.is_empty() {
+        specialize_defines_in_sig(&mut sig, &args.options.defines, &token);
+    }
     sig.ident = name.clone();
     let vis_ref = match selection {
         Some(s) => s.visibility.as_ref().unwrap_or(&input.vis),
@@ -483,4 +502,299 @@ fn wrap(input: LightFn, args: Args) -> syn::Result<TokenStream> {
         ..Default::default()
     };
     Ok(crate::engine::boundary::expand(input, "attune", options))
+}
+
+fn sig_type_param_names(sig: &syn::Signature) -> Vec<&syn::Ident> {
+    sig.generics.type_params().map(|p| &p.ident).collect()
+}
+
+fn find_define_in_sig(sig: &syn::Signature, defines: &[syn::Ident]) -> Option<proc_macro2::Span> {
+    let shadowed = sig_type_param_names(sig);
+    for arg in &sig.inputs {
+        if let FnArg::Typed(pat_ty) = arg
+            && let Some(span) = find_define_in_type(&pat_ty.ty, defines, &shadowed)
+        {
+            return Some(span);
+        }
+    }
+    if let syn::ReturnType::Type(_, ty) = &sig.output
+        && let Some(span) = find_define_in_type(ty, defines, &shadowed)
+    {
+        return Some(span);
+    }
+    for param in &sig.generics.params {
+        if let syn::GenericParam::Type(tp) = param {
+            for bound in &tp.bounds {
+                if let Some(span) = find_define_in_bound(bound, defines, &shadowed) {
+                    return Some(span);
+                }
+            }
+            if let Some((_, default)) = &tp.default
+                && let Some(span) = find_define_in_type(default, defines, &shadowed)
+            {
+                return Some(span);
+            }
+        }
+    }
+    if let Some(where_clause) = &sig.generics.where_clause {
+        for pred in &where_clause.predicates {
+            if let syn::WherePredicate::Type(tp) = pred {
+                if let Some(span) = find_define_in_type(&tp.bounded_ty, defines, &shadowed) {
+                    return Some(span);
+                }
+                for bound in &tp.bounds {
+                    if let Some(span) = find_define_in_bound(bound, defines, &shadowed) {
+                        return Some(span);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn find_define_in_bound(
+    bound: &syn::TypeParamBound,
+    defines: &[syn::Ident],
+    shadowed: &[&syn::Ident],
+) -> Option<proc_macro2::Span> {
+    if let syn::TypeParamBound::Trait(tb) = bound {
+        return find_define_in_path_args(&tb.path, defines, shadowed);
+    }
+    None
+}
+
+fn find_define_in_path_args(
+    path: &syn::Path,
+    defines: &[syn::Ident],
+    shadowed: &[&syn::Ident],
+) -> Option<proc_macro2::Span> {
+    for seg in &path.segments {
+        match &seg.arguments {
+            syn::PathArguments::None => {}
+            syn::PathArguments::AngleBracketed(ab) => {
+                for arg in &ab.args {
+                    match arg {
+                        syn::GenericArgument::Type(ty) => {
+                            if let Some(span) = find_define_in_type(ty, defines, shadowed) {
+                                return Some(span);
+                            }
+                        }
+                        syn::GenericArgument::AssocType(assoc) => {
+                            if let Some(span) = find_define_in_type(&assoc.ty, defines, shadowed) {
+                                return Some(span);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            syn::PathArguments::Parenthesized(p) => {
+                for arg in &p.inputs {
+                    if let Some(span) = find_define_in_type(&arg.ty, defines, shadowed) {
+                        return Some(span);
+                    }
+                }
+                if let syn::ReturnType::Type(_, ty) = &p.output
+                    && let Some(span) = find_define_in_type(ty, defines, shadowed)
+                {
+                    return Some(span);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn find_define_in_type(
+    ty: &syn::Type,
+    defines: &[syn::Ident],
+    shadowed: &[&syn::Ident],
+) -> Option<proc_macro2::Span> {
+    match ty {
+        syn::Type::Path(tp) => {
+            if tp.qself.is_none()
+                && let Some(ident) = tp.path.get_ident()
+                && !shadowed.contains(&ident)
+                && defines.iter().any(|d| d == ident)
+            {
+                return Some(ident.span());
+            }
+            if let Some(qself) = &tp.qself
+                && let Some(span) = find_define_in_type(&qself.ty, defines, shadowed)
+            {
+                return Some(span);
+            }
+            find_define_in_path_args(&tp.path, defines, shadowed)
+        }
+        syn::Type::Reference(r) => find_define_in_type(&r.elem, defines, shadowed),
+        syn::Type::Slice(s) => find_define_in_type(&s.elem, defines, shadowed),
+        syn::Type::Array(a) => find_define_in_type(&a.elem, defines, shadowed),
+        syn::Type::Ptr(p) => find_define_in_type(&p.elem, defines, shadowed),
+        syn::Type::Paren(p) => find_define_in_type(&p.elem, defines, shadowed),
+        syn::Type::Group(g) => find_define_in_type(&g.elem, defines, shadowed),
+        syn::Type::Tuple(t) => t
+            .elems
+            .iter()
+            .find_map(|e| find_define_in_type(e, defines, shadowed)),
+        syn::Type::FnPtr(f) => f
+            .inputs
+            .iter()
+            .find_map(|a| find_define_in_type(&a.ty, defines, shadowed))
+            .or_else(|| match &f.output {
+                syn::ReturnType::Type(_, ty) => find_define_in_type(ty, defines, shadowed),
+                syn::ReturnType::Default => None,
+            }),
+        syn::Type::ImplTrait(i) => i
+            .bounds
+            .iter()
+            .find_map(|b| find_define_in_bound(b, defines, shadowed)),
+        syn::Type::TraitObject(t) => t
+            .bounds
+            .iter()
+            .find_map(|b| find_define_in_bound(b, defines, shadowed)),
+        _ => None,
+    }
+}
+
+fn specialize_defines_in_sig(
+    sig: &mut syn::Signature,
+    defines: &[syn::Ident],
+    token: &TokenStream,
+) {
+    let shadowed: Vec<syn::Ident> = sig
+        .generics
+        .type_params()
+        .map(|p| p.ident.clone())
+        .collect();
+    for arg in &mut sig.inputs {
+        if let FnArg::Typed(pat_ty) = arg {
+            specialize_defines_in_type(&mut pat_ty.ty, defines, &shadowed, token);
+        }
+    }
+    if let syn::ReturnType::Type(_, ty) = &mut sig.output {
+        specialize_defines_in_type(ty, defines, &shadowed, token);
+    }
+    for param in &mut sig.generics.params {
+        if let syn::GenericParam::Type(tp) = param {
+            for bound in &mut tp.bounds {
+                specialize_defines_in_bound(bound, defines, &shadowed, token);
+            }
+            if let Some((_, default)) = &mut tp.default {
+                specialize_defines_in_type(default, defines, &shadowed, token);
+            }
+        }
+    }
+    if let Some(where_clause) = &mut sig.generics.where_clause {
+        for pred in &mut where_clause.predicates {
+            if let syn::WherePredicate::Type(tp) = pred {
+                specialize_defines_in_type(&mut tp.bounded_ty, defines, &shadowed, token);
+                for bound in &mut tp.bounds {
+                    specialize_defines_in_bound(bound, defines, &shadowed, token);
+                }
+            }
+        }
+    }
+}
+
+fn specialize_defines_in_bound(
+    bound: &mut syn::TypeParamBound,
+    defines: &[syn::Ident],
+    shadowed: &[syn::Ident],
+    token: &TokenStream,
+) {
+    if let syn::TypeParamBound::Trait(tb) = bound {
+        specialize_defines_in_path_args(&mut tb.path, defines, shadowed, token);
+    }
+}
+
+fn specialize_defines_in_path_args(
+    path: &mut syn::Path,
+    defines: &[syn::Ident],
+    shadowed: &[syn::Ident],
+    token: &TokenStream,
+) {
+    for seg in &mut path.segments {
+        match &mut seg.arguments {
+            syn::PathArguments::None => {}
+            syn::PathArguments::AngleBracketed(ab) => {
+                for arg in &mut ab.args {
+                    match arg {
+                        syn::GenericArgument::Type(ty) => {
+                            specialize_defines_in_type(ty, defines, shadowed, token);
+                        }
+                        syn::GenericArgument::AssocType(assoc) => {
+                            specialize_defines_in_type(&mut assoc.ty, defines, shadowed, token);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            syn::PathArguments::Parenthesized(p) => {
+                for arg in &mut p.inputs {
+                    specialize_defines_in_type(&mut arg.ty, defines, shadowed, token);
+                }
+                if let syn::ReturnType::Type(_, ty) = &mut p.output {
+                    specialize_defines_in_type(ty, defines, shadowed, token);
+                }
+            }
+        }
+    }
+}
+
+fn specialize_defines_in_type(
+    ty: &mut syn::Type,
+    defines: &[syn::Ident],
+    shadowed: &[syn::Ident],
+    token: &TokenStream,
+) {
+    match ty {
+        syn::Type::Path(tp) => {
+            if tp.qself.is_none()
+                && let Some(ident) = tp.path.get_ident()
+                && !shadowed.contains(ident)
+                && defines.iter().any(|d| d == ident)
+            {
+                let ident = ident.clone();
+                *ty = parse_quote!(::magetypes::simd::generic::#ident<#token>);
+                return;
+            }
+            if let Some(qself) = &mut tp.qself {
+                specialize_defines_in_type(&mut qself.ty, defines, shadowed, token);
+            }
+            specialize_defines_in_path_args(&mut tp.path, defines, shadowed, token);
+        }
+        syn::Type::Reference(r) => {
+            specialize_defines_in_type(&mut r.elem, defines, shadowed, token)
+        }
+        syn::Type::Slice(s) => specialize_defines_in_type(&mut s.elem, defines, shadowed, token),
+        syn::Type::Array(a) => specialize_defines_in_type(&mut a.elem, defines, shadowed, token),
+        syn::Type::Ptr(p) => specialize_defines_in_type(&mut p.elem, defines, shadowed, token),
+        syn::Type::Paren(p) => specialize_defines_in_type(&mut p.elem, defines, shadowed, token),
+        syn::Type::Group(g) => specialize_defines_in_type(&mut g.elem, defines, shadowed, token),
+        syn::Type::Tuple(t) => {
+            for elem in &mut t.elems {
+                specialize_defines_in_type(elem, defines, shadowed, token);
+            }
+        }
+        syn::Type::FnPtr(f) => {
+            for arg in &mut f.inputs {
+                specialize_defines_in_type(&mut arg.ty, defines, shadowed, token);
+            }
+            if let syn::ReturnType::Type(_, ret) = &mut f.output {
+                specialize_defines_in_type(ret, defines, shadowed, token);
+            }
+        }
+        syn::Type::ImplTrait(i) => {
+            for bound in &mut i.bounds {
+                specialize_defines_in_bound(bound, defines, shadowed, token);
+            }
+        }
+        syn::Type::TraitObject(t) => {
+            for bound in &mut t.bounds {
+                specialize_defines_in_bound(bound, defines, shadowed, token);
+            }
+        }
+        _ => {}
+    }
 }
