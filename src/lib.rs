@@ -1,7 +1,5 @@
 //! # archmage
 //!
-//! [Guide](https://imazen.github.io/archmage/) · [Intrinsics browser](https://imazen.github.io/archmage/intrinsics/) · [Archmage API](https://docs.rs/archmage/latest/archmage/) · [Magetypes API](https://docs.rs/magetypes/latest/magetypes/) · [Magemath API](https://docs.rs/magemath/latest/magemath/)
-//!
 //! Archmage provides CPU-capability tokens, feature-enabled functions, and dispatch.
 //! The [`#[attune]`](attune), [`attuned!`], and [`reattune!`] macros belong to
 //! archmage; the [magetypes crate](https://docs.rs/magetypes/latest/magetypes/)
@@ -9,6 +7,8 @@
 //! provides configurable `f32` transcendentals. Start with the
 //! [complete portable kernel](https://imazen.github.io/archmage/attunement/)
 //! and [generic specialization](https://imazen.github.io/archmage/magetypes/dispatch/types-and-dispatch/).
+//!
+//! [Guide](https://imazen.github.io/archmage/) · [Intrinsics browser](https://imazen.github.io/archmage/intrinsics/) · [Archmage API](https://docs.rs/archmage/latest/archmage/) · [Magetypes API](https://docs.rs/magetypes/latest/magetypes/) · [Magemath API](https://docs.rs/magemath/latest/magemath/)
 //!
 //! For a direct-intrinsic specialization, keep the full loop behind a proof wrapper:
 //!

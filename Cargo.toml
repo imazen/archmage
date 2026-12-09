@@ -20,7 +20,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Safely invoke your intrinsic power, using the tokens granted to you by the CPU. Cast primitive magics faster than any mage alive."
+description = "Safe SIMD for Rust: CPU-feature tokens that let you call intrinsics without unsafe. x86-64, AArch64 and WASM; no_std + alloc."
 documentation = "https://docs.rs/archmage"
 # crates.io renders this trimmed, badge-free README (generated from README.md by
 # cargo run -p xtask -- generate); GitHub keeps README.md with the full badge row.

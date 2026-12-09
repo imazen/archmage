@@ -1,9 +1,11 @@
 //! # magetypes
 //!
+//! Token-gated SIMD vectors with natural operators.
+//!
 //! [Guide](https://imazen.github.io/archmage/) · [Intrinsics browser](https://imazen.github.io/archmage/intrinsics/) · [Archmage API](https://docs.rs/archmage/latest/archmage/) · [Magetypes API](https://docs.rs/magetypes/latest/magetypes/) · [Magemath API](https://docs.rs/magemath/latest/magemath/)
 //!
-//! Token-gated SIMD vectors with natural operators. This complete kernel is adapted
-//! from zenfilters; its generated caller establishes the target-feature context.
+//! This complete kernel is adapted from zenfilters; its generated caller
+//! establishes the target-feature context.
 //!
 //! ```rust
 //! #![forbid(unsafe_code)]
