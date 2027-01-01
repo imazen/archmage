@@ -1483,3 +1483,83 @@ fn aarch64_dispatch_arms_require_little_endian_while_definitions_stay_portable()
         );
     }
 }
+
+#[test]
+fn aarch64_nested_dispatch_and_attune_dead_code_are_be_safe() {
+    let le_only = quote!(target_endian = "little").to_string();
+    let be_allow_dead = quote!(cfg_attr(target_endian = "big", allow(dead_code))).to_string();
+
+    // Private #[attune(make(...))] NEON variants allow dead_code on BE only.
+    for make_args in [
+        quote!(make(_neon_t, _scalar_t)),
+        quote!(make(_neon, _scalar)),
+    ] {
+        let out = expand(
+            "attune",
+            make_args,
+            quote!(
+                fn kernel(x: f32) -> f32 {
+                    x
+                }
+            ),
+        )
+        .unwrap()
+        .to_string();
+        assert!(
+            out.contains(&be_allow_dead),
+            "attune(make) missing BE-only dead_code allow:\n{out}"
+        );
+    }
+
+    // Nested incant! / attuned! inside NEON variants guard the NEON callee on
+    // target_endian = "little" when a scalar fallback exists.
+    let nested_autoversion = expand(
+        "autoversion",
+        quote!(neon),
+        quote!(
+            fn outer(x: f32) -> f32 {
+                incant!(leaf(x), [neon, scalar])
+            }
+        ),
+    )
+    .unwrap()
+    .to_string();
+    assert!(
+        nested_autoversion.contains(&le_only) && nested_autoversion.contains("leaf_scalar"),
+        "nested autoversion incant! did not guard BE fallback:\n{nested_autoversion}"
+    );
+
+    let nested_attune = expand(
+        "attune",
+        quote!(dispatch),
+        quote!(
+            fn outer(x: f32) -> f32 {
+                attuned!(leaf(x), [_neon, _scalar])
+            }
+        ),
+    )
+    .unwrap()
+    .to_string();
+    assert!(
+        nested_attune.contains(&le_only) && nested_attune.contains("leaf_scalar"),
+        "nested attune(dispatch) attuned! did not guard BE fallback:\n{nested_attune}"
+    );
+
+    // Without a scalar fallback, nested NEON-only calls keep direct expansion
+    // (no compile_error! on aarch64_be).
+    let no_fallback_attune = expand(
+        "attune",
+        quote!(make(_neon)),
+        quote!(
+            fn outer(x: f32) -> f32 {
+                attuned!(leaf(x), [_neon])
+            }
+        ),
+    )
+    .unwrap()
+    .to_string();
+    assert!(
+        !no_fallback_attune.contains("compile_error") && no_fallback_attune.contains("leaf_neon"),
+        "fallback-free attuned! unexpectedly errored:\n{no_fallback_attune}"
+    );
+}

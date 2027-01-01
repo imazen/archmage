@@ -61,7 +61,14 @@ fn outer_v3(token: archmage::X64V3Token, x: f32) -> f32 {
 #[target_feature(enable = "neon")]
 #[inline]
 fn __arcane_outer_neon(token: archmage::NeonToken, x: f32) -> f32 {
-    inner_neon(token, x)
+    {
+        #[cfg(target_endian = "little")] { inner_neon(token, x) }
+        #[cfg(not(any(target_endian = "little")))]
+        {
+            let _ = &token;
+            inner_scalar(archmage::ScalarToken, x)
+        }
+    }
 }
 #[cfg(target_arch = "aarch64")]
 #[inline(always)]

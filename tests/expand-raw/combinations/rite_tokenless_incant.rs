@@ -46,6 +46,10 @@ fn outer_v3(x: f32) -> f32 {
 #[target_feature(enable = "neon")]
 #[inline]
 fn outer_neon(x: f32) -> f32 {
-    inner_neon(archmage::NeonToken::from_context(), x)
+    {
+        #[cfg(target_endian = "little")]
+        { inner_neon(archmage::NeonToken::from_context(), x) }
+        #[cfg(not(target_endian = "little"))] { inner_scalar(archmage::ScalarToken, x) }
+    }
 }
 fn main() {}

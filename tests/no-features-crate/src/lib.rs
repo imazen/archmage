@@ -189,7 +189,7 @@ pub fn soft_float_smoke(x: f32) -> f32 {
     magemath::expf::try_exp(lanes.to_array()[0]).unwrap()
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[archmage::arcane]
 fn nested_leaf_neon(_t: NeonToken, v: f32) -> f32 {
     v + 10.0
@@ -204,6 +204,66 @@ pub fn nested_incant_in_autoversion(v: f32) -> f32 {
     incant!(nested_leaf(v), [neon, scalar])
 }
 
+// Nested incant! inside #[arcane] with a non-underscore `token` binding and
+// LE-only callee must compile warning-free on aarch64_be (no E0425, no
+// unused_variables).
+#[cfg(target_arch = "aarch64")]
+#[archmage::arcane]
+fn nested_incant_in_arcane_neon(token: NeonToken, v: f32) -> f32 {
+    incant!(nested_leaf(v), [neon, scalar])
+}
+
+// Private #[attune(make(...))] variants must not emit dead_code warnings on
+// aarch64_be, and nested attuned! with LE-only callees must compile cleanly.
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[target_feature(enable = "neon")]
+fn le_attuned_leaf_neon(v: f32) -> f32 {
+    v + 20.0
+}
+
+fn le_attuned_leaf_scalar(v: f32) -> f32 {
+    v + 0.25
+}
+
+#[attune(make(_neon_t, _scalar_t))]
+fn private_attune_proof_family(v: f32) -> f32 {
+    attuned!(le_attuned_leaf(v), [_neon, _scalar])
+}
+
+pub fn call_private_attune_proof_family(v: f32) -> f32 {
+    attuned!(private_attune_proof_family(v), [_neon_t, _scalar_t])
+}
+
+#[attune(make(_neon, _scalar))]
+fn private_attune_direct_family(v: f32) -> f32 {
+    v + 2.0
+}
+
+#[attune(dispatch)]
+pub fn nested_attuned_dispatch(v: f32) -> f32 {
+    attuned!(le_attuned_leaf(v), [_neon, _scalar])
+        + attuned!(private_attune_direct_family(v), [_neon, _scalar])
+}
+
+#[cfg(target_arch = "aarch64")]
+#[archmage::rite(neon)]
+fn nested_incant_in_tokenless_rite_neon(v: f32) -> f32 {
+    incant!(nested_leaf(v), [neon, scalar])
+}
+
+#[cfg(target_arch = "aarch64")]
+pub fn call_nested_neon_variants(v: f32) -> f32 {
+    #[archmage::arcane]
+    fn call_tokenless_rite_neon(_t: NeonToken, v: f32) -> f32 {
+        nested_incant_in_tokenless_rite_neon(v)
+    }
+    if let Some(t) = NeonToken::summon() {
+        nested_incant_in_arcane_neon(t, v) + call_tokenless_rite_neon(t, v)
+    } else {
+        v
+    }
+}
+
 #[cfg(all(target_arch = "aarch64", target_endian = "big"))]
 pub fn aarch64_be_smoke(x: f32) -> f32 {
     // 1. All ARM64 tokens decline selection on big-endian AArch64.
@@ -213,7 +273,7 @@ pub fn aarch64_be_smoke(x: f32) -> f32 {
     assert!(Arm64V3Token::summon().is_none());
 
     // 2. Top-level dispatch no longer references NEON variants on aarch64_be,
-    //    so LE-only NEON leaves need no forwarding shim when called at top level.
+    //    so LE-only NEON leaves need no forwarding shim.
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     fn le_only_neon(_t: NeonToken, v: f32) -> f32 {
         v + 100.0
@@ -235,11 +295,17 @@ pub fn aarch64_be_smoke(x: f32) -> f32 {
         return direct_neon(t, via_incant);
     }
 
-    // 4. Nested dispatch inside an #[autoversion(neon)] variant compiles cleanly
-    //    on aarch64_be when the callee stays under plain target_arch = "aarch64",
-    //    and top-level dispatch selects the scalar arm at runtime.
+    // 4. Nested dispatch inside #[autoversion(neon)], #[arcane], #[attune(dispatch)],
+    //    #[rite(neon)], and private #[attune(make(_neon_t, _scalar_t))] compiles
+    //    warning-free on aarch64_be even when callees are LE-only, and selects
+    //    scalar at runtime.
     let via_nested = nested_incant_in_autoversion(via_incant);
     assert!((via_nested - (x + 1.5)).abs() < 1e-6);
+    let via_attune_proof = call_private_attune_proof_family(via_incant);
+    assert!((via_attune_proof - (x + 1.25)).abs() < 1e-6);
+    let via_attune_dispatch = nested_attuned_dispatch(via_incant);
+    assert!((via_attune_dispatch - (2.0 * x + 4.25)).abs() < 1e-6);
+    assert!((call_nested_neon_variants(via_incant) - via_incant).abs() < 1e-6);
 
     magemath::expf::try_exp(via_incant).unwrap()
 }

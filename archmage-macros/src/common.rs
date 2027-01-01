@@ -272,12 +272,10 @@ pub(crate) fn gen_cfg_guard(
 ///
 /// Big-endian AArch64 (`aarch64_be`) keeps NEON definitions compiling under
 /// `target_arch = "aarch64"` so existing downstream callers continue to build,
-/// while top-level dispatch arms require `target_endian = "little"` so
-/// `incant!`, `attuned!`, `reattune!`, `#[autoversion]`, and
-/// `#[attune(dispatch)]` no longer reference NEON variants on `aarch64_be` and
-/// route directly to scalar. Keep NEON functions under plain
-/// `target_arch = "aarch64"` if they are also called from inside other NEON
-/// variants.
+/// while dispatch arms (both top-level and nested calls with a scalar/default
+/// fallback) require `target_endian = "little"` so `incant!`, `attuned!`,
+/// `reattune!`, `#[autoversion]`, and `#[attune(dispatch)]` route directly to
+/// scalar without referencing LE-only NEON callees on `aarch64_be`.
 pub(crate) fn dispatch_condition(
     target_arch: Option<&str>,
     cfg_feature: Option<&str>,

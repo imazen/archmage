@@ -93,7 +93,7 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 
 #### Fixed
 
-- Gate AArch64 NEON dispatch arms in `incant!`, `attuned!`, `reattune!`, `#[autoversion]`, and `#[attune(dispatch)]` on `all(target_arch = "aarch64", target_endian = "little")` so top-level dispatch no longer references NEON variants on `aarch64_be` and routes directly to scalar. Variant definitions remain under `target_arch = "aarch64"` for backwards compatibility; keep NEON functions under plain `target_arch = "aarch64"` if they are also called from inside other NEON variants. Little-endian AArch64 is unchanged (#257).
+- Gate AArch64 NEON dispatch arms in `incant!`, `attuned!`, `reattune!`, `#[autoversion]`, and `#[attune(dispatch)]` (including nested dispatch inside NEON variants when a scalar/default fallback is present) on `all(target_arch = "aarch64", target_endian = "little")` so `aarch64_be` routes directly to scalar without referencing LE-only NEON callees. Variant definitions remain under `target_arch = "aarch64"` for backwards compatibility, and `#[attune(make(...))]` allows `dead_code` on `target_endian = "big"` only so private NEON variants compile warning-free on `aarch64_be`. Little-endian AArch64 is unchanged (#257).
 - Reject receiver-only `_self = Type` proof discovery on explicitly typed receivers (`self: &Type`, `self: Box<Type>`, etc.) so an unrelated receiver type cannot enter a native `#[target_feature]` body without holding the declared proof token (#211).
 - Check callee shadowing against the emitted `format_ident!` callee identifier (stripping `r#` on raw-ident function names such as `fn r#move`) instead of a `format!`-rendered string (#211).
 

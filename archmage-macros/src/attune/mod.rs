@@ -310,6 +310,16 @@ fn family(mut input: LightFn, args: Args) -> syn::Result<TokenStream> {
         // allow would also cover items nested in it. Unused wildcard bodies are
         // not reported anyway: the proof wrappers that call them allow
         // dead_code (they hold no author code), which keeps their callees live.
+        // Exception: a direct-only aarch64 variant (no proof wrapper and no
+        // dispatcher) becomes unreachable on big-endian aarch64_be once
+        // nested dispatch routes to scalar, so allow dead_code on BE only.
+        if tier.target_arch == Some("aarch64")
+            && proof_selection.is_none()
+            && args.dispatcher.is_none()
+        {
+            body.attrs
+                .push(parse_quote!(#[cfg_attr(target_endian = "big", allow(dead_code))]));
+        }
         // Direct outputs use their visibility override; hidden implementations
         // retain the source operation's policy before becoming private. Wrapper
         // visibility and inline overrides apply independently to wrappers.
@@ -441,16 +451,19 @@ fn proof_entry(
     let inline_tokens = explicit_inline.unwrap_or(Inline::Always).tokens(vis_ref);
     // The wrapper only forwards parameters; its default `inline(always)` is
     // ours, not the author's, so only an explicit policy keeps that lint. An
-    // unused wildcard output is not dead code the author wrote.
-    let allow_tokens = match (
-        explicit_inline.is_none(),
-        selection.is_some_and(|s| s.wildcard),
-    ) {
+    // unused wildcard output is not dead code the author wrote. On big-endian
+    // aarch64_be, top-level dispatch skips NEON variants, so an aarch64 proof
+    // wrapper (and its hidden direct body) stays dead-code-warning-free on BE
+    // while keeping normal dead_code checks on little-endian aarch64.
+    let is_wildcard = selection.is_some_and(|s| s.wildcard);
+    let allow_tokens = match (explicit_inline.is_none(), is_wildcard) {
         (true, true) => quote!(#[allow(clippy::inline_always, dead_code)]),
         (true, false) => quote!(#[allow(clippy::inline_always)]),
         (false, true) => quote!(#[allow(dead_code)]),
         (false, false) => TokenStream::new(),
     };
+    let be_allow_dead_code = (!is_wildcard && tier.target_arch == Some("aarch64"))
+        .then(|| quote!(#[cfg_attr(target_endian = "big", allow(dead_code))]));
     let body = if tier.name == "scalar" || tier.target_arch == Some("wasm32") {
         invocation
     } else {
@@ -468,6 +481,7 @@ fn proof_entry(
         #(#kept_attrs)*
         #inline_tokens
         #allow_tokens
+        #be_allow_dead_code
         #vis_ref #sig #body
     })
 }
