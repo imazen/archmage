@@ -95,7 +95,7 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
                 "direct target features cannot be placed on a safe trait method; move this kernel outside of the impl, or use attune(wrap) with a proof parameter",
             ));
         }
-        direct(input, tier, &args, None, args.options.body_inline)
+        direct(input, tier, &args, None, args.options.body_inline, false)
     }
 }
 
@@ -123,6 +123,7 @@ fn direct(
     args: &Args,
     gate: Option<&str>,
     inline: Option<Inline>,
+    be_allow_dead_code: bool,
 ) -> syn::Result<TokenStream> {
     let token = crate::generated::tier_to_canonical_token(tier.name).expect("registered tier");
     let context =
@@ -165,8 +166,12 @@ fn direct(
             token_path.as_ref().expect("family requires token_path"),
         )?;
     }
-    let function = crate::engine::feature::emit(input, &options, inline, true, context)
-        .unwrap_or_else(|diagnostic| diagnostic);
+    let function = match crate::engine::feature::emit(input, &options, inline, true, context) {
+        Ok(function) if be_allow_dead_code => {
+            quote!(#[cfg_attr(target_endian = "big", allow(dead_code))] #function)
+        }
+        Ok(function) | Err(function) => function,
+    };
     // A single raw context preserves the written signature and identifiers.
     // Token is a substitution placeholder only for generated families.
     Ok(
@@ -313,13 +318,9 @@ fn family(mut input: LightFn, args: Args) -> syn::Result<TokenStream> {
         // Exception: a direct-only aarch64 variant (no proof wrapper and no
         // dispatcher) becomes unreachable on big-endian aarch64_be once
         // nested dispatch routes to scalar, so allow dead_code on BE only.
-        if tier.target_arch == Some("aarch64")
+        let be_allow_dead_code = tier.target_arch == Some("aarch64")
             && proof_selection.is_none()
-            && args.dispatcher.is_none()
-        {
-            body.attrs
-                .push(parse_quote!(#[cfg_attr(target_endian = "big", allow(dead_code))]));
-        }
+            && args.dispatcher.is_none();
         // Direct outputs use their visibility override; hidden implementations
         // retain the source operation's policy before becoming private. Wrapper
         // visibility and inline overrides apply independently to wrappers.
@@ -335,7 +336,14 @@ fn family(mut input: LightFn, args: Args) -> syn::Result<TokenStream> {
         } else {
             syn::Visibility::Inherited
         };
-        output.extend(direct(body, tier, &args, gate, body_inline)?);
+        output.extend(direct(
+            body,
+            tier,
+            &args,
+            gate,
+            body_inline,
+            be_allow_dead_code,
+        )?);
         if proof_selection.is_some() || args.dispatcher.is_some() {
             let proof_name = if proof_selection.is_some() {
                 output_name(&base, tier, Form::Proof, &args)?

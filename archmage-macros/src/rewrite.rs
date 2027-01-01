@@ -398,20 +398,19 @@ fn rewrite_single_incant(input: &IncantInput, ctx: &CallerContext) -> Option<Tok
                     #fallback
                 }
             }
-        } else if ctx.target_arch == Some("aarch64") {
-            quote! {
-                #[cfg_attr(target_endian = "big", allow(unused_labels))]
-                '__incant_rewrite: {
-                    #[cfg_attr(target_endian = "big", allow(unused_imports))]
-                    use archmage::SimdToken;
-                    #(#upgrade_arms)*
-                    #(#direct_arms)*
-                    #fallback
-                }
-            }
         } else {
+            let (label_allow, import_allow) = if ctx.target_arch == Some("aarch64") {
+                (
+                    quote! { #[cfg_attr(target_endian = "big", allow(unused_labels))] },
+                    quote! { #[cfg_attr(target_endian = "big", allow(unused_imports))] },
+                )
+            } else {
+                (TokenStream::new(), TokenStream::new())
+            };
             quote! {
+                #label_allow
                 '__incant_rewrite: {
+                    #import_allow
                     use archmage::SimdToken;
                     #(#upgrade_arms)*
                     #(#direct_arms)*
