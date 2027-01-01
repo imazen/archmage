@@ -258,12 +258,45 @@ pub(crate) fn cfg_condition(
     }
 }
 
-/// Generate the cfg attribute for a SIMD variant or dispatch arm.
+/// Generate the cfg attribute for a SIMD variant definition.
 pub(crate) fn gen_cfg_guard(
     target_arch: Option<&str>,
     cfg_feature: Option<&str>,
 ) -> proc_macro2::TokenStream {
     cfg_condition(target_arch, cfg_feature)
+        .map(|condition| quote! { #[cfg(#condition)] })
+        .unwrap_or_default()
+}
+
+/// The target predicate for a dispatch arm (selection, not definitions).
+///
+/// Big-endian AArch64 (`aarch64_be`) keeps NEON definitions compiling under
+/// `target_arch = "aarch64"` so existing downstream callers continue to build,
+/// while dispatch arms (both top-level and nested calls with a scalar/default
+/// fallback) require `target_endian = "little"` so `incant!`, `attuned!`,
+/// `reattune!`, `#[autoversion]`, and `#[attune(dispatch)]` route directly to
+/// scalar without referencing LE-only NEON callees on `aarch64_be`.
+pub(crate) fn dispatch_condition(
+    target_arch: Option<&str>,
+    cfg_feature: Option<&str>,
+) -> Option<proc_macro2::TokenStream> {
+    match (target_arch, cfg_feature) {
+        (Some("aarch64"), Some(feat)) => Some(quote! {
+            all(target_arch = "aarch64", target_endian = "little", feature = #feat)
+        }),
+        (Some("aarch64"), None) => Some(quote! {
+            all(target_arch = "aarch64", target_endian = "little")
+        }),
+        _ => cfg_condition(target_arch, cfg_feature),
+    }
+}
+
+/// Generate the cfg attribute for a dispatch arm.
+pub(crate) fn dispatch_guard(
+    target_arch: Option<&str>,
+    cfg_feature: Option<&str>,
+) -> proc_macro2::TokenStream {
+    dispatch_condition(target_arch, cfg_feature)
         .map(|condition| quote! { #[cfg(#condition)] })
         .unwrap_or_default()
 }

@@ -228,7 +228,7 @@ pub(crate) fn gen_dispatch_arms(
 
         let inner = quote::quote! { #(#tier_checks)* };
         if target_arch.is_some() {
-            let guard = crate::common::gen_cfg_guard(*target_arch, None);
+            let guard = crate::common::dispatch_guard(*target_arch, None);
             dispatch_arms.push(quote::quote! {
                 #guard
                 { #inner }

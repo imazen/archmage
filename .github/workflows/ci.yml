@@ -804,6 +804,39 @@ jobs:
         run: cargo build --locked --manifest-path tests/no-features-crate/Cargo.toml --target x86_64-unknown-none
 
   # ==========================================================================
+  # Big-endian AArch64 (aarch64_be) check
+  # ==========================================================================
+  aarch64-be:
+    name: Big-endian AArch64 (aarch64_be)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read pinned nightly
+        id: nightly
+        run: echo "toolchain=$(tr -d '[:space:]' < xtask/miri-nightly.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust nightly with rust-src
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.nightly.outputs.toolchain }}
+          components: rust-src
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check workspace crates and no-features consumer on aarch64_be
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: |
+          cargo check -Z build-std=core,alloc --target aarch64_be-unknown-linux-gnu -p archmage --no-default-features
+          cargo check -Z build-std=core,alloc --target aarch64_be-unknown-linux-gnu -p magetypes --no-default-features --features w512
+          cargo check -Z build-std=core,alloc --target aarch64_be-unknown-linux-gnu -p magemath --no-default-features --features w512
+          cargo check -Z build-std=core,alloc --target aarch64_be-unknown-linux-gnu -p archmage-no-features-test
+          cargo check -Z build-std=std --target aarch64_be-unknown-linux-gnu -p archmage --features "std testable_dispatch" -p magetypes --features "std w512" -p magemath --features "std w512"
+
+  # ==========================================================================
   # Format check
   # ==========================================================================
   fmt:
@@ -1296,6 +1329,7 @@ jobs:
       - clippy
       - clippy-aarch64
       - warning-sweep
+      - aarch64-be
       - fmt
       - docs
       - msrv

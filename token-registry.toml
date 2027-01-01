@@ -233,7 +233,7 @@ traits = ["HasNeon", "Has128BitSimd"]
 display_name = "NEON"
 short_name = "neon"
 magetypes_namespace = "neon"
-doc = "Proof that NEON is available.\n\nNEON is available on virtually all AArch64 processors, but requires\nruntime detection via `summon()` unless compiled with `-Ctarget-feature=+neon`."
+doc = "Proof that NEON is available on little-endian AArch64.\n\nNEON is available on virtually all little-endian AArch64 processors, and\nrequires runtime detection via `summon()` unless compiled with\n`-Ctarget-feature=+neon`.\n\nOn big-endian AArch64 (`aarch64_be`, `target_endian = \"big\"`), selection\nis disabled: `summon()` always returns `None` and `compiled_with()`\nreturns `Some(false)` because NEON in-register lane numbering and\nbyte-reinterpret semantics differ from little-endian AArch64."
 
 [[token]]
 name = "NeonAesToken"
@@ -246,7 +246,7 @@ display_name = "NEON+AES"
 short_name = "neon_aes"
 magetypes_namespace = "neon"
 parents = ["NeonToken"]
-doc = "Proof that NEON + AES is available.\n\nAES extension is common on modern ARM64 devices with crypto extensions."
+doc = "Proof that NEON + AES is available on little-endian AArch64.\n\nAES extension is common on modern ARM64 devices with crypto extensions.\nLike [`NeonToken`], selection is disabled on big-endian AArch64 (`aarch64_be`)."
 
 [[token]]
 name = "NeonSha3Token"
@@ -259,7 +259,7 @@ display_name = "NEON+SHA3"
 short_name = "neon_sha3"
 magetypes_namespace = "neon"
 parents = ["NeonToken"]
-doc = "Proof that NEON + SHA3 is available.\n\nSHA3 extension is available on ARMv8.2-A and later."
+doc = "Proof that NEON + SHA3 is available on little-endian AArch64.\n\nSHA3 extension is available on ARMv8.2-A and later.\nLike [`NeonToken`], selection is disabled on big-endian AArch64 (`aarch64_be`)."
 
 [[token]]
 name = "NeonCrcToken"
@@ -272,7 +272,7 @@ display_name = "NEON+CRC"
 short_name = "neon_crc"
 magetypes_namespace = "neon"
 parents = ["NeonToken"]
-doc = "Proof that NEON + CRC is available.\n\nCRC32 extension is common on most AArch64 CPUs (part of ARMv8.1-A baseline).\nAvailable on: Cortex-A53+, Apple M1+, Graviton 1+, Snapdragon 8xx."
+doc = "Proof that NEON + CRC is available on little-endian AArch64.\n\nCRC32 extension is common on most AArch64 CPUs (part of ARMv8.1-A baseline).\nAvailable on: Cortex-A53+, Apple M1+, Graviton 1+, Snapdragon 8xx.\nLike [`NeonToken`], selection is disabled on big-endian AArch64 (`aarch64_be`)."
 
 [[token]]
 name = "Arm64V2Token"
@@ -285,7 +285,7 @@ display_name = "Arm64-v2"
 short_name = "arm_v2"
 magetypes_namespace = "neon"
 parents = ["NeonToken"]
-doc = "Proof that the Arm64-v2 feature set is available.\n\nArm64-v2 is archmage's second ARM tier, covering: NEON, CRC, RDM, DotProd,\nFP16, AES, SHA2. This targets the broadest modern ARM baseline.\n\nAvailable on: Cortex-A55+, Apple M1+, Graviton 2+, all post-2017 ARM chips."
+doc = "Proof that the Arm64-v2 feature set is available on little-endian AArch64.\n\nArm64-v2 is archmage's second ARM tier, covering: NEON, CRC, RDM, DotProd,\nFP16, AES, SHA2. This targets the broadest modern ARM baseline.\n\nAvailable on: Cortex-A55+, Apple M1+, Graviton 2+, all post-2017 ARM chips.\nLike [`NeonToken`], selection is disabled on big-endian AArch64 (`aarch64_be`)."
 
 [[token]]
 name = "Arm64V3Token"
@@ -298,7 +298,7 @@ display_name = "Arm64-v3"
 short_name = "arm_v3"
 magetypes_namespace = "neon"
 parents = ["Arm64V2Token"]
-doc = "Proof that the full modern ARM SIMD feature set is available (Arm64-v3).\n\nArm64-v3 adds FHM, FCMA, SHA3, I8MM, and BF16 over Arm64-v2.\nAvailable on: Cortex-A510+, Apple M2+, Snapdragon X, Graviton 3+, Cobalt 100."
+doc = "Proof that the full modern ARM SIMD feature set is available (Arm64-v3) on little-endian AArch64.\n\nArm64-v3 adds FHM, FCMA, SHA3, I8MM, and BF16 over Arm64-v2.\nAvailable on: Cortex-A510+, Apple M2+, Snapdragon X, Graviton 3+, Cobalt 100.\nLike [`NeonToken`], selection is disabled on big-endian AArch64 (`aarch64_be`)."
 
 # ──── WASM ────
 

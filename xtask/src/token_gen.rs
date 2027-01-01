@@ -164,6 +164,11 @@ fn gen_real_tokens(
             out.push_str(&format!(
                 "#[cfg(not(all({all_features}, not(feature = \"testable_dispatch\"))))]\nuse core::sync::atomic::Ordering;\n"
             ));
+        } else if arch == "aarch64" {
+            out.push_str("use core::sync::atomic::{AtomicBool, AtomicU8};\n");
+            out.push_str(
+                "#[cfg(not(target_endian = \"big\"))]\nuse core::sync::atomic::Ordering;\n",
+            );
         } else {
             out.push_str("use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};\n");
         }
@@ -444,6 +449,20 @@ fn gen_compiled_with(token: &TokenDef, arch: &str) -> String {
                     {INDENT}    {{ None }}
                     {INDENT}}}
                 "}
+            } else if arch == "aarch64" {
+                let all_conditions = cfg_all_features(&check_features);
+                formatdoc! {"
+                    {INDENT}#[inline]
+                    {INDENT}fn compiled_with() -> Option<bool> {{
+                    {INDENT}    // Big-endian AArch64 (aarch64_be) disables NEON token selection (#257).
+                    {INDENT}    #[cfg(target_endian = \"big\")]
+                    {INDENT}    {{ Some(false) }}
+                    {INDENT}    #[cfg(all(not(target_endian = \"big\"), {all_conditions}{dct_guard}))]
+                    {INDENT}    {{ Some(true) }}
+                    {INDENT}    #[cfg(all(not(target_endian = \"big\"), not(all({all_conditions}{dct_guard}))))]
+                    {INDENT}    {{ None }}
+                    {INDENT}}}
+                "}
             } else {
                 let all_conditions = cfg_all_features(&check_features);
                 formatdoc! {"
@@ -520,6 +539,40 @@ fn gen_summon_native(token: &TokenDef, arch: &str) -> String {
     let all_features = cfg_all_features(&check_features);
     let detect_fn_name = lower_snake(&token.name, "detect");
 
+    if arch == "aarch64" {
+        return formatdoc! {"
+            {INDENT}#[inline(always)]
+            {INDENT}fn summon() -> Option<Self> {{
+            {INDENT}    // Big-endian AArch64 (aarch64_be) disables NEON token selection (#257).
+            {INDENT}    #[cfg(target_endian = \"big\")]
+            {INDENT}    {{
+            {INDENT}        None
+            {INDENT}    }}
+
+            {INDENT}    // Compile-time fast path (suppressed by testable_dispatch)
+            {INDENT}    #[cfg(all(not(target_endian = \"big\"), {all_features}{dct_guard}))]
+            {INDENT}    {{
+            {INDENT}        // SAFETY: every feature this token asserts is enabled at
+            {INDENT}        // compile time (cfg(target_feature)), so the binary only
+            {INDENT}        // runs on CPUs that have them.
+            {INDENT}        Some(unsafe {{ Self::from_context() }})
+            {INDENT}    }}
+
+            {INDENT}    // Runtime path with caching
+            {INDENT}    #[cfg(all(not(target_endian = \"big\"), not(all({all_features}{dct_guard}))))]
+            {INDENT}    {{
+            {INDENT}        match {cache_name}.load(Ordering::Relaxed) {{
+            {INDENT}            // SAFETY: 2 is only ever stored by {detect_fn_name}()
+            {INDENT}            // after a positive runtime check of every feature.
+            {INDENT}            2 => Some(unsafe {{ Self::from_context() }}),
+            {INDENT}            1 => None,
+            {INDENT}            _ => {detect_fn_name}(),
+            {INDENT}        }}
+            {INDENT}    }}
+            {INDENT}}}
+        "};
+    }
+
     formatdoc! {"
         {INDENT}#[inline(always)]
         {INDENT}fn summon() -> Option<Self> {{
@@ -570,8 +623,14 @@ fn gen_summon_cold_native(token: &TokenDef, arch: &str) -> String {
     let dct_guard = ", not(feature = \"testable_dispatch\")";
     let all_features = cfg_all_features(&check_features);
 
+    let detect_cfg = if arch == "aarch64" {
+        format!("all(not(target_endian = \"big\"), not(all({all_features}{dct_guard})))")
+    } else {
+        format!("not(all({all_features}{dct_guard}))")
+    };
+
     formatdoc! {"
-        #[cfg(not(all({all_features}{dct_guard})))]
+        #[cfg({detect_cfg})]
         #[cold]
         #[inline(never)]
         fn {detect_fn_name}() -> Option<{name}> {{
@@ -741,6 +800,11 @@ fn gen_disable_methods(
     // The testable_dispatch feature suppresses the guard.
     let base_conditions = cfg_all_features_full(&token.features);
     let all_conditions = format!("{base_conditions}, not(feature = \"testable_dispatch\")");
+    let unavailable_cfg = if token.arch == "aarch64" {
+        format!("any(target_endian = \"big\", all({all_conditions}))")
+    } else {
+        format!("all({all_conditions})")
+    };
 
     // Collect descendants (tokens that have this token in their ancestor chain)
     let descendants = collect_descendants(reg, token);
@@ -772,12 +836,12 @@ fn gen_disable_methods(
             /// elided the runtime checks.
         {descendant_docs}    #[allow(clippy::needless_return)]
             pub fn dangerously_disable_token_process_wide(disabled: bool) -> Result<(), crate::tokens::CompileTimeGuaranteedError> {{
-                #[cfg(all({all_conditions}))]
+                #[cfg({unavailable_cfg})]
                 {{
                     let _ = disabled;
                     return Err(crate::tokens::CompileTimeGuaranteedError {{ token_name: Self::NAME, target_features: Self::TARGET_FEATURES, disable_flags: Self::DISABLE_TARGET_FEATURES }});
                 }}
-                #[cfg(not(all({all_conditions})))]
+                #[cfg(not({unavailable_cfg}))]
                 {{
                     {disabled_name}.store(disabled, Ordering::Relaxed);
                     let v = if disabled {{ 1 }} else {{ 0 }};
@@ -791,11 +855,11 @@ fn gen_disable_methods(
             /// Returns `Err` when all required features are compile-time enabled.
             #[allow(clippy::needless_return)]
             pub fn manually_disabled() -> Result<bool, crate::tokens::CompileTimeGuaranteedError> {{
-                #[cfg(all({all_conditions}))]
+                #[cfg({unavailable_cfg})]
                 {{
                     return Err(crate::tokens::CompileTimeGuaranteedError {{ token_name: Self::NAME, target_features: Self::TARGET_FEATURES, disable_flags: Self::DISABLE_TARGET_FEATURES }});
                 }}
-                #[cfg(not(all({all_conditions})))]
+                #[cfg(not({unavailable_cfg}))]
                 {{
                     Ok({disabled_name}.load(Ordering::Relaxed))
                 }}
@@ -938,8 +1002,17 @@ fn gen_stub_token_struct(out: &mut String, token: &TokenDef) {
     // Feature flag strings — stubs carry the SAME strings as real tokens
     let (_, target_features, enable_flags, disable_flags) = feature_flag_strings(token);
 
+    out.push_str(&format!(
+        "/// Stub for {display} token (not available on this architecture).\n"
+    ));
+    if token.arch == "aarch64" {
+        out.push_str(
+            "///\n\
+             /// On AArch64, this token is only available on little-endian targets (`target_endian = \"little\"`);\n\
+             /// on big-endian `aarch64_be`, `summon()` always returns `None` and `compiled_with()` returns `Some(false)`.\n",
+        );
+    }
     out.push_str(&formatdoc! {"
-        /// Stub for {display} token (not available on this architecture).
         #[derive(Clone, Copy, Debug)]
         pub struct {name} {{
             _private: (),
@@ -1407,7 +1480,10 @@ fn gen_testing_slots(
         "all(target_arch = \"x86_64\", target_feature = \"sse2\")",
         x86_tokens,
     );
-    let arm_block = format_arch_block("target_arch = \"aarch64\"", arm_tokens);
+    let arm_block = format_arch_block(
+        "all(target_arch = \"aarch64\", target_endian = \"little\")",
+        arm_tokens,
+    );
     let wasm_block = format_arch_block("target_arch = \"wasm32\"", wasm_tokens);
 
     formatdoc! {"

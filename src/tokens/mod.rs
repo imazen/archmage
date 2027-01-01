@@ -7,7 +7,7 @@
 //!
 //! Use `compiled_with()` to check compile-time availability:
 //! - `Some(true)` — Binary was compiled with these features enabled (use `summon().unwrap()`)
-//! - `Some(false)` — Wrong architecture (this token can never be available)
+//! - `Some(false)` — Unsupported architecture or target configuration (e.g., soft-float `x86_64`, big-endian `aarch64_be`) — this token can never be summoned
 //! - `None` — Might be available, call `summon()` to check at runtime
 //!
 //! ## Cross-Architecture Design
@@ -122,7 +122,7 @@ pub trait SimdToken: Sealed + Copy + Clone + Send + Sync + 'static {
     ///
     /// Returns:
     /// - `Some(true)` — Features are compile-time enabled (e.g., `-C target-cpu=haswell`)
-    /// - `Some(false)` — Wrong architecture, token can never be available
+    /// - `Some(false)` — Unsupported architecture or target configuration (e.g., soft-float `x86_64`, big-endian `aarch64_be`), token can never be summoned
     /// - `None` — Might be available, call `summon()` to check at runtime
     ///
     /// When `compiled_with()` returns `Some(true)`, `summon().unwrap()` is safe and
@@ -360,7 +360,7 @@ impl std::error::Error for DisableAllSimdError {}
 /// their descendants, so this disables everything:
 ///
 /// - **x86/x86_64:** `X64V2Token` (cascades to Crypto, V3, V3Crypto, V4, V4x, Fp16)
-/// - **AArch64:** `NeonToken` (cascades to NeonAes, NeonSha3, NeonCrc, Arm64V2, Arm64V3)
+/// - **AArch64 (little-endian):** `NeonToken` (cascades to NeonAes, NeonSha3, NeonCrc, Arm64V2, Arm64V3). On big-endian `aarch64_be`, NEON tokens are never summoned so this is a no-op.
 ///
 /// WASM's `Wasm128Token` is excluded because `simd128` is always a compile-time
 /// decision on `wasm32` — there is no runtime detection to bypass.
@@ -395,8 +395,8 @@ pub fn dangerously_disable_tokens_except_wasm(
         errors.push(e);
     }
 
-    // AArch64: disable NEON (cascades to NeonAes, NeonSha3, NeonCrc, Arm64V2, Arm64V3)
-    #[cfg(target_arch = "aarch64")]
+    // AArch64 (little-endian): disable NEON (cascades to NeonAes, NeonSha3, NeonCrc, Arm64V2, Arm64V3)
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     if let Err(e) = NeonToken::dangerously_disable_token_process_wide(disabled) {
         errors.push(e);
     }

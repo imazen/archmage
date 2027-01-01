@@ -12,7 +12,7 @@ fn inner(data: &[f32; 4]) -> f32 {
             return inner_v3(__t, data);
         }
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     {
         if let Some(__t) = archmage::NeonToken::summon() {
             return inner_neon(__t, data);
@@ -95,7 +95,7 @@ fn outer(data: &[f32; 4], scale: f32) -> f32 {
             return outer_v3(__t, data, scale);
         }
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     {
         if let Some(__t) = archmage::NeonToken::summon() {
             return outer_neon(__t, data, scale);

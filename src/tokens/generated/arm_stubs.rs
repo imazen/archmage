@@ -7,6 +7,9 @@ use crate::tokens::SimdToken;
 use crate::tokens::{Has128BitSimd, HasArm64V2, HasArm64V3, HasNeon, HasNeonAes, HasNeonSha3};
 
 /// Stub for NEON token (not available on this architecture).
+///
+/// On AArch64, this token is only available on little-endian targets (`target_endian = "little"`);
+/// on big-endian `aarch64_be`, `summon()` always returns `None` and `compiled_with()` returns `Some(false)`.
 #[derive(Clone, Copy, Debug)]
 pub struct NeonToken {
     _private: (),
@@ -84,6 +87,9 @@ impl NeonToken {
 }
 
 /// Stub for NEON+AES token (not available on this architecture).
+///
+/// On AArch64, this token is only available on little-endian targets (`target_endian = "little"`);
+/// on big-endian `aarch64_be`, `summon()` always returns `None` and `compiled_with()` returns `Some(false)`.
 #[derive(Clone, Copy, Debug)]
 pub struct NeonAesToken {
     _private: (),
@@ -161,6 +167,9 @@ impl NeonAesToken {
 }
 
 /// Stub for NEON+SHA3 token (not available on this architecture).
+///
+/// On AArch64, this token is only available on little-endian targets (`target_endian = "little"`);
+/// on big-endian `aarch64_be`, `summon()` always returns `None` and `compiled_with()` returns `Some(false)`.
 #[derive(Clone, Copy, Debug)]
 pub struct NeonSha3Token {
     _private: (),
@@ -238,6 +247,9 @@ impl NeonSha3Token {
 }
 
 /// Stub for NEON+CRC token (not available on this architecture).
+///
+/// On AArch64, this token is only available on little-endian targets (`target_endian = "little"`);
+/// on big-endian `aarch64_be`, `summon()` always returns `None` and `compiled_with()` returns `Some(false)`.
 #[derive(Clone, Copy, Debug)]
 pub struct NeonCrcToken {
     _private: (),
@@ -315,6 +327,9 @@ impl NeonCrcToken {
 }
 
 /// Stub for Arm64-v2 token (not available on this architecture).
+///
+/// On AArch64, this token is only available on little-endian targets (`target_endian = "little"`);
+/// on big-endian `aarch64_be`, `summon()` always returns `None` and `compiled_with()` returns `Some(false)`.
 #[derive(Clone, Copy, Debug)]
 pub struct Arm64V2Token {
     _private: (),
@@ -394,6 +409,9 @@ impl Arm64V2Token {
 }
 
 /// Stub for Arm64-v3 token (not available on this architecture).
+///
+/// On AArch64, this token is only available on little-endian targets (`target_endian = "little"`);
+/// on big-endian `aarch64_be`, `summon()` always returns `None` and `compiled_with()` returns `Some(false)`.
 #[derive(Clone, Copy, Debug)]
 pub struct Arm64V3Token {
     _private: (),

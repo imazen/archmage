@@ -53,7 +53,7 @@ pub(crate) fn build_token_slots() -> Vec<TokenSlot> {
         ));
     }
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     {
         slots.push(TokenSlot::new::<crate::NeonToken>(
             &[1, 2, 3, 4, 5],

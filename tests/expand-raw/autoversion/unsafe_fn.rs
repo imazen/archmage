@@ -12,7 +12,7 @@ unsafe fn process(ptr: *const f32, len: usize) -> f32 {
             return unsafe { process_v3(__t, ptr, len) };
         }
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     {
         if let Some(__t) = archmage::NeonToken::summon() {
             return unsafe { process_neon(__t, ptr, len) };

@@ -95,7 +95,7 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
                 "direct target features cannot be placed on a safe trait method; move this kernel outside of the impl, or use attune(wrap) with a proof parameter",
             ));
         }
-        direct(input, tier, &args, None, args.options.body_inline)
+        direct(input, tier, &args, None, args.options.body_inline, false)
     }
 }
 
@@ -123,6 +123,7 @@ fn direct(
     args: &Args,
     gate: Option<&str>,
     inline: Option<Inline>,
+    be_allow_dead_code: bool,
 ) -> syn::Result<TokenStream> {
     let token = crate::generated::tier_to_canonical_token(tier.name).expect("registered tier");
     let context =
@@ -165,8 +166,12 @@ fn direct(
             token_path.as_ref().expect("family requires token_path"),
         )?;
     }
-    let function = crate::engine::feature::emit(input, &options, inline, true, context)
-        .unwrap_or_else(|diagnostic| diagnostic);
+    let function = match crate::engine::feature::emit(input, &options, inline, true, context) {
+        Ok(function) if be_allow_dead_code => {
+            quote!(#[cfg_attr(target_endian = "big", allow(dead_code))] #function)
+        }
+        Ok(function) | Err(function) => function,
+    };
     // A single raw context preserves the written signature and identifiers.
     // Token is a substitution placeholder only for generated families.
     Ok(
@@ -310,6 +315,12 @@ fn family(mut input: LightFn, args: Args) -> syn::Result<TokenStream> {
         // allow would also cover items nested in it. Unused wildcard bodies are
         // not reported anyway: the proof wrappers that call them allow
         // dead_code (they hold no author code), which keeps their callees live.
+        // Exception: a direct-only aarch64 variant (no proof wrapper and no
+        // dispatcher) becomes unreachable on big-endian aarch64_be once
+        // nested dispatch routes to scalar, so allow dead_code on BE only.
+        let be_allow_dead_code = tier.target_arch == Some("aarch64")
+            && proof_selection.is_none()
+            && args.dispatcher.is_none();
         // Direct outputs use their visibility override; hidden implementations
         // retain the source operation's policy before becoming private. Wrapper
         // visibility and inline overrides apply independently to wrappers.
@@ -325,7 +336,14 @@ fn family(mut input: LightFn, args: Args) -> syn::Result<TokenStream> {
         } else {
             syn::Visibility::Inherited
         };
-        output.extend(direct(body, tier, &args, gate, body_inline)?);
+        output.extend(direct(
+            body,
+            tier,
+            &args,
+            gate,
+            body_inline,
+            be_allow_dead_code,
+        )?);
         if proof_selection.is_some() || args.dispatcher.is_some() {
             let proof_name = if proof_selection.is_some() {
                 output_name(&base, tier, Form::Proof, &args)?
@@ -348,7 +366,7 @@ fn family(mut input: LightFn, args: Args) -> syn::Result<TokenStream> {
                 args.options.in_impl,
                 Some(quote!(__attune_proof)),
             );
-            let guard = gen_cfg_guard(tier.target_arch, gate);
+            let guard = crate::common::dispatch_guard(tier.target_arch, gate);
             dispatch_arms.push(if tier.name == "scalar" {
                 let invocation = forward(&forward_sig, &proof_name, args.options.in_impl, Some(quote!(::archmage::ScalarToken)));
                 quote!(#guard { break '__attune_dispatch #invocation; })
@@ -441,16 +459,19 @@ fn proof_entry(
     let inline_tokens = explicit_inline.unwrap_or(Inline::Always).tokens(vis_ref);
     // The wrapper only forwards parameters; its default `inline(always)` is
     // ours, not the author's, so only an explicit policy keeps that lint. An
-    // unused wildcard output is not dead code the author wrote.
-    let allow_tokens = match (
-        explicit_inline.is_none(),
-        selection.is_some_and(|s| s.wildcard),
-    ) {
+    // unused wildcard output is not dead code the author wrote. On big-endian
+    // aarch64_be, top-level dispatch skips NEON variants, so an aarch64 proof
+    // wrapper (and its hidden direct body) stays dead-code-warning-free on BE
+    // while keeping normal dead_code checks on little-endian aarch64.
+    let is_wildcard = selection.is_some_and(|s| s.wildcard);
+    let allow_tokens = match (explicit_inline.is_none(), is_wildcard) {
         (true, true) => quote!(#[allow(clippy::inline_always, dead_code)]),
         (true, false) => quote!(#[allow(clippy::inline_always)]),
         (false, true) => quote!(#[allow(dead_code)]),
         (false, false) => TokenStream::new(),
     };
+    let be_allow_dead_code = (!is_wildcard && tier.target_arch == Some("aarch64"))
+        .then(|| quote!(#[cfg_attr(target_endian = "big", allow(dead_code))]));
     let body = if tier.name == "scalar" || tier.target_arch == Some("wasm32") {
         invocation
     } else {
@@ -468,6 +489,7 @@ fn proof_entry(
         #(#kept_attrs)*
         #inline_tokens
         #allow_tokens
+        #be_allow_dead_code
         #vis_ref #sig #body
     })
 }

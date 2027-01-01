@@ -223,7 +223,7 @@ mod x86_64_tests {
 // ============================================================================
 // AArch64 Tests
 // ============================================================================
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 mod aarch64_tests {
     use super::*;
 
@@ -456,12 +456,15 @@ fn wrong_arch_tokens_return_none() {
         );
         assert!(X64V3Token::summon().is_none());
     }
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
     {
         assert!(
             NeonToken::summon().is_none(),
-            "ARM tokens should be None on non-ARM"
+            "ARM tokens should be None on non-LE-ARM"
         );
+        assert!(NeonAesToken::summon().is_none());
+        assert!(NeonSha3Token::summon().is_none());
+        assert!(NeonCrcToken::summon().is_none());
         assert!(Arm64V2Token::summon().is_none());
         assert!(Arm64V3Token::summon().is_none());
     }
@@ -565,4 +568,67 @@ fn macro_registry_targets_x86_64_not_x86() {
     assert!(X64V3Token::summon().is_some() || X64V3Token::summon().is_none());
     #[cfg(not(target_arch = "x86_64"))]
     assert!(X64V3Token::summon().is_none());
+}
+
+/// ARM64 token selection and dispatch require little-endian AArch64 (#257).
+/// On big-endian AArch64 (`aarch64_be`), all ARM64 tokens return `None` from
+/// `summon()` and `Some(false)` from `compiled_with()`, `incant!` routes
+/// directly to `scalar` (allowing LE-only `mod neon` with no shim), and
+/// existing `#[cfg(target_arch = "aarch64")]` direct `#[arcane]` callers
+/// still compile.
+#[test]
+fn aarch64_tokens_require_little_endian() {
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        assert!(NeonToken::summon().is_some());
+    }
+    #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
+    {
+        assert!(NeonToken::summon().is_none());
+        assert_eq!(NeonToken::compiled_with(), Some(false));
+        assert!(NeonAesToken::summon().is_none());
+        assert_eq!(NeonAesToken::compiled_with(), Some(false));
+        assert!(NeonSha3Token::summon().is_none());
+        assert_eq!(NeonSha3Token::compiled_with(), Some(false));
+        assert!(NeonCrcToken::summon().is_none());
+        assert_eq!(NeonCrcToken::compiled_with(), Some(false));
+        assert!(Arm64V2Token::summon().is_none());
+        assert_eq!(Arm64V2Token::compiled_with(), Some(false));
+        assert!(Arm64V3Token::summon().is_none());
+        assert_eq!(Arm64V3Token::compiled_with(), Some(false));
+    }
+
+    // LE-only NEON module compiles with incant! and no BE forwarding shim.
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    fn pick_tier_neon(_token: NeonToken) -> &'static str {
+        "neon"
+    }
+    fn pick_tier_scalar(_token: ScalarToken) -> &'static str {
+        "scalar"
+    }
+
+    let picked = archmage::incant!(pick_tier(), [neon, scalar]);
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    assert_eq!(picked, "neon");
+    #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
+    assert_eq!(picked, "scalar");
+
+    // Existing plain #[cfg(target_arch = "aarch64")] direct-call pattern still
+    // compiles on aarch64_be and takes the non-NEON fallback via summon().
+    #[cfg(target_arch = "aarch64")]
+    {
+        #[archmage::arcane]
+        fn direct_neon(_token: NeonToken) -> &'static str {
+            "neon"
+        }
+        let direct = if let Some(t) = NeonToken::summon() {
+            direct_neon(t)
+        } else {
+            "scalar"
+        };
+        #[cfg(target_endian = "little")]
+        assert_eq!(direct, "neon");
+        #[cfg(target_endian = "big")]
+        assert_eq!(direct, "scalar");
+    }
 }
