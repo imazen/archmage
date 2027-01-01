@@ -250,7 +250,8 @@ if let Some(token) = X64V3Token::summon() {
 |----------|--------------|--------|
 | x86-64 AVX2 | `-Ctarget-cpu=haswell` | `X64V3Token::summon()` compiles away |
 | x86-64 AVX-512 | `-Ctarget-cpu=skylake-avx512` | `Server64::summon()` compiles away |
-| AArch64 | (default target) | `Arm64::summon()` always succeeds (NEON is baseline) |
+| AArch64 (little-endian) | (default target) | `Arm64::summon()` always succeeds (NEON is baseline) |
+| AArch64 (big-endian, `aarch64_be`) | (default target) | `Arm64::summon()` always returns `None` (`compiled_with()` is `Some(false)`); dispatch routes to scalar |
 | WASM | `--target wasm32-unknown-unknown -Ctarget-feature=+simd128` | `Wasm128Token::summon()` compiles away |
 
 ## Open Design Questions

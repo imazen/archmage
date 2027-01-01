@@ -30,8 +30,9 @@ through the macro path you wrote.
   A `Token` parameter alone does not select a tier or request a wrapper.
 
 Prefer the elided `attuned!(work(data))` when the family uses the default
-portable tiers. It selects V3 on x86, NEON on AArch64, or SIMD128 on WASM when
-available, then scalar. It never adds V4 or V4x, even with `avx512` enabled.
+portable tiers. It selects V3 on x86, NEON on little-endian AArch64, or SIMD128
+on WASM when available, then scalar (big-endian `aarch64_be` routes directly to
+scalar). It never adds V4 or V4x, even with `avx512` enabled.
 Use an explicit list for AVX-512, a sparse family, or a forced proof entry:
 `attuned!(work(data), [_v4(cfg(avx512)), _v3, _neon, _wasm128, _scalar])`.
 The implementation sorts candidates by registry priority, not textual list

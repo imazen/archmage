@@ -1002,8 +1002,17 @@ fn gen_stub_token_struct(out: &mut String, token: &TokenDef) {
     // Feature flag strings — stubs carry the SAME strings as real tokens
     let (_, target_features, enable_flags, disable_flags) = feature_flag_strings(token);
 
+    out.push_str(&format!(
+        "/// Stub for {display} token (not available on this architecture).\n"
+    ));
+    if token.arch == "aarch64" {
+        out.push_str(
+            "///\n\
+             /// On AArch64, this token is only available on little-endian targets (`target_endian = \"little\"`);\n\
+             /// on big-endian `aarch64_be`, `summon()` always returns `None` and `compiled_with()` returns `Some(false)`.\n",
+        );
+    }
     out.push_str(&formatdoc! {"
-        /// Stub for {display} token (not available on this architecture).
         #[derive(Clone, Copy, Debug)]
         pub struct {name} {{
             _private: (),

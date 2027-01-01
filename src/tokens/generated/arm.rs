@@ -35,10 +35,16 @@ pub(super) static ARM64_V3_CACHE: AtomicU8 = AtomicU8::new(0);
 #[allow(dead_code)]
 pub(super) static ARM64_V3_DISABLED: AtomicBool = AtomicBool::new(false);
 
-/// Proof that NEON is available.
+/// Proof that NEON is available on little-endian AArch64.
 ///
-/// NEON is available on virtually all AArch64 processors, but requires
-/// runtime detection via `summon()` unless compiled with `-Ctarget-feature=+neon`.
+/// NEON is available on virtually all little-endian AArch64 processors, and
+/// requires runtime detection via `summon()` unless compiled with
+/// `-Ctarget-feature=+neon`.
+///
+/// On big-endian AArch64 (`aarch64_be`, `target_endian = "big"`), selection
+/// is disabled: `summon()` always returns `None` and `compiled_with()`
+/// returns `Some(false)` because NEON in-register lane numbering and
+/// byte-reinterpret semantics differ from little-endian AArch64.
 #[derive(Clone, Copy, Debug)]
 pub struct NeonToken {
     _private: (),
@@ -280,9 +286,10 @@ fn neon_detect() -> Option<NeonToken> {
     }
 }
 
-/// Proof that NEON + AES is available.
+/// Proof that NEON + AES is available on little-endian AArch64.
 ///
 /// AES extension is common on modern ARM64 devices with crypto extensions.
+/// Like [`NeonToken`], selection is disabled on big-endian AArch64 (`aarch64_be`).
 #[derive(Clone, Copy, Debug)]
 pub struct NeonAesToken {
     _private: (),
@@ -551,9 +558,10 @@ fn neon_aes_detect() -> Option<NeonAesToken> {
     }
 }
 
-/// Proof that NEON + SHA3 is available.
+/// Proof that NEON + SHA3 is available on little-endian AArch64.
 ///
 /// SHA3 extension is available on ARMv8.2-A and later.
+/// Like [`NeonToken`], selection is disabled on big-endian AArch64 (`aarch64_be`).
 #[derive(Clone, Copy, Debug)]
 pub struct NeonSha3Token {
     _private: (),
@@ -822,10 +830,11 @@ fn neon_sha3_detect() -> Option<NeonSha3Token> {
     }
 }
 
-/// Proof that NEON + CRC is available.
+/// Proof that NEON + CRC is available on little-endian AArch64.
 ///
 /// CRC32 extension is common on most AArch64 CPUs (part of ARMv8.1-A baseline).
 /// Available on: Cortex-A53+, Apple M1+, Graviton 1+, Snapdragon 8xx.
+/// Like [`NeonToken`], selection is disabled on big-endian AArch64 (`aarch64_be`).
 #[derive(Clone, Copy, Debug)]
 pub struct NeonCrcToken {
     _private: (),
@@ -1094,12 +1103,13 @@ fn neon_crc_detect() -> Option<NeonCrcToken> {
     }
 }
 
-/// Proof that the Arm64-v2 feature set is available.
+/// Proof that the Arm64-v2 feature set is available on little-endian AArch64.
 ///
 /// Arm64-v2 is archmage's second ARM tier, covering: NEON, CRC, RDM, DotProd,
 /// FP16, AES, SHA2. This targets the broadest modern ARM baseline.
 ///
 /// Available on: Cortex-A55+, Apple M1+, Graviton 2+, all post-2017 ARM chips.
+/// Like [`NeonToken`], selection is disabled on big-endian AArch64 (`aarch64_be`).
 #[derive(Clone, Copy, Debug)]
 pub struct Arm64V2Token {
     _private: (),
@@ -1445,10 +1455,11 @@ fn arm64_v2_detect() -> Option<Arm64V2Token> {
     }
 }
 
-/// Proof that the full modern ARM SIMD feature set is available (Arm64-v3).
+/// Proof that the full modern ARM SIMD feature set is available (Arm64-v3) on little-endian AArch64.
 ///
 /// Arm64-v3 adds FHM, FCMA, SHA3, I8MM, and BF16 over Arm64-v2.
 /// Available on: Cortex-A510+, Apple M2+, Snapdragon X, Graviton 3+, Cobalt 100.
+/// Like [`NeonToken`], selection is disabled on big-endian AArch64 (`aarch64_be`).
 #[derive(Clone, Copy, Debug)]
 pub struct Arm64V3Token {
     _private: (),
