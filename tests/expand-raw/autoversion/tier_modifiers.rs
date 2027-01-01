@@ -12,7 +12,7 @@ fn sum(data: &[f32; 4]) -> f32 {
             return sum_v3(__t, data);
         }
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     {
         if let Some(__t) = archmage::Arm64V2Token::summon() {
             return sum_arm_v2(__t, data);

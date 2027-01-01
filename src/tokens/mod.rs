@@ -395,8 +395,8 @@ pub fn dangerously_disable_tokens_except_wasm(
         errors.push(e);
     }
 
-    // AArch64: disable NEON (cascades to NeonAes, NeonSha3, NeonCrc, Arm64V2, Arm64V3)
-    #[cfg(target_arch = "aarch64")]
+    // AArch64 (little-endian): disable NEON (cascades to NeonAes, NeonSha3, NeonCrc, Arm64V2, Arm64V3)
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     if let Err(e) = NeonToken::dangerously_disable_token_process_wide(disabled) {
         errors.push(e);
     }

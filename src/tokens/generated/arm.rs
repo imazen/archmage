@@ -5,7 +5,9 @@
 use crate::tokens::SimdToken;
 #[allow(deprecated)]
 use crate::tokens::{Has128BitSimd, HasArm64V2, HasArm64V3, HasNeon, HasNeonAes, HasNeonSha3};
-use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+#[cfg(not(target_endian = "big"))]
+use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicBool, AtomicU8};
 
 // Cache statics: 0 = unknown, 1 = unavailable, 2 = available
 #[allow(dead_code)]
@@ -52,11 +54,23 @@ impl SimdToken for NeonToken {
 
     #[inline]
     fn compiled_with() -> Option<bool> {
-        #[cfg(all(target_feature = "neon", not(feature = "testable_dispatch")))]
+        // Big-endian AArch64 (aarch64_be) disables NEON token selection (#257).
+        #[cfg(target_endian = "big")]
+        {
+            Some(false)
+        }
+        #[cfg(all(
+            not(target_endian = "big"),
+            target_feature = "neon",
+            not(feature = "testable_dispatch")
+        ))]
         {
             Some(true)
         }
-        #[cfg(not(all(target_feature = "neon", not(feature = "testable_dispatch"))))]
+        #[cfg(all(
+            not(target_endian = "big"),
+            not(all(target_feature = "neon", not(feature = "testable_dispatch")))
+        ))]
         {
             None
         }
@@ -64,8 +78,18 @@ impl SimdToken for NeonToken {
 
     #[inline(always)]
     fn summon() -> Option<Self> {
+        // Big-endian AArch64 (aarch64_be) disables NEON token selection (#257).
+        #[cfg(target_endian = "big")]
+        {
+            None
+        }
+
         // Compile-time fast path (suppressed by testable_dispatch)
-        #[cfg(all(target_feature = "neon", not(feature = "testable_dispatch")))]
+        #[cfg(all(
+            not(target_endian = "big"),
+            target_feature = "neon",
+            not(feature = "testable_dispatch")
+        ))]
         {
             // SAFETY: every feature this token asserts is enabled at
             // compile time (cfg(target_feature)), so the binary only
@@ -74,7 +98,10 @@ impl SimdToken for NeonToken {
         }
 
         // Runtime path with caching
-        #[cfg(not(all(target_feature = "neon", not(feature = "testable_dispatch"))))]
+        #[cfg(all(
+            not(target_endian = "big"),
+            not(all(target_feature = "neon", not(feature = "testable_dispatch")))
+        ))]
         {
             match NEON_CACHE.load(Ordering::Relaxed) {
                 // SAFETY: 2 is only ever stored by neon_detect()
@@ -163,7 +190,10 @@ impl NeonToken {
     pub fn dangerously_disable_token_process_wide(
         disabled: bool,
     ) -> Result<(), crate::tokens::CompileTimeGuaranteedError> {
-        #[cfg(all(target_feature = "neon", not(feature = "testable_dispatch")))]
+        #[cfg(any(
+            target_endian = "big",
+            all(target_feature = "neon", not(feature = "testable_dispatch"))
+        ))]
         {
             let _ = disabled;
             return Err(crate::tokens::CompileTimeGuaranteedError {
@@ -172,7 +202,10 @@ impl NeonToken {
                 disable_flags: Self::DISABLE_TARGET_FEATURES,
             });
         }
-        #[cfg(not(all(target_feature = "neon", not(feature = "testable_dispatch"))))]
+        #[cfg(not(any(
+            target_endian = "big",
+            all(target_feature = "neon", not(feature = "testable_dispatch"))
+        )))]
         {
             NEON_DISABLED.store(disabled, Ordering::Relaxed);
             let v = if disabled { 1 } else { 0 };
@@ -196,7 +229,10 @@ impl NeonToken {
     /// Returns `Err` when all required features are compile-time enabled.
     #[allow(clippy::needless_return)]
     pub fn manually_disabled() -> Result<bool, crate::tokens::CompileTimeGuaranteedError> {
-        #[cfg(all(target_feature = "neon", not(feature = "testable_dispatch")))]
+        #[cfg(any(
+            target_endian = "big",
+            all(target_feature = "neon", not(feature = "testable_dispatch"))
+        ))]
         {
             return Err(crate::tokens::CompileTimeGuaranteedError {
                 token_name: Self::NAME,
@@ -204,13 +240,19 @@ impl NeonToken {
                 disable_flags: Self::DISABLE_TARGET_FEATURES,
             });
         }
-        #[cfg(not(all(target_feature = "neon", not(feature = "testable_dispatch"))))]
+        #[cfg(not(any(
+            target_endian = "big",
+            all(target_feature = "neon", not(feature = "testable_dispatch"))
+        )))]
         {
             Ok(NEON_DISABLED.load(Ordering::Relaxed))
         }
     }
 }
-#[cfg(not(all(target_feature = "neon", not(feature = "testable_dispatch"))))]
+#[cfg(all(
+    not(target_endian = "big"),
+    not(all(target_feature = "neon", not(feature = "testable_dispatch")))
+))]
 #[cold]
 #[inline(never)]
 fn neon_detect() -> Option<NeonToken> {
@@ -256,7 +298,13 @@ impl SimdToken for NeonAesToken {
 
     #[inline]
     fn compiled_with() -> Option<bool> {
+        // Big-endian AArch64 (aarch64_be) disables NEON token selection (#257).
+        #[cfg(target_endian = "big")]
+        {
+            Some(false)
+        }
         #[cfg(all(
+            not(target_endian = "big"),
             target_feature = "neon",
             target_feature = "aes",
             not(feature = "testable_dispatch")
@@ -264,11 +312,14 @@ impl SimdToken for NeonAesToken {
         {
             Some(true)
         }
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "aes",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(target_endian = "big"),
+            not(all(
+                target_feature = "neon",
+                target_feature = "aes",
+                not(feature = "testable_dispatch")
+            ))
+        ))]
         {
             None
         }
@@ -276,8 +327,15 @@ impl SimdToken for NeonAesToken {
 
     #[inline(always)]
     fn summon() -> Option<Self> {
+        // Big-endian AArch64 (aarch64_be) disables NEON token selection (#257).
+        #[cfg(target_endian = "big")]
+        {
+            None
+        }
+
         // Compile-time fast path (suppressed by testable_dispatch)
         #[cfg(all(
+            not(target_endian = "big"),
             target_feature = "neon",
             target_feature = "aes",
             not(feature = "testable_dispatch")
@@ -290,11 +348,14 @@ impl SimdToken for NeonAesToken {
         }
 
         // Runtime path with caching
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "aes",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(target_endian = "big"),
+            not(all(
+                target_feature = "neon",
+                target_feature = "aes",
+                not(feature = "testable_dispatch")
+            ))
+        ))]
         {
             match NEON_AES_CACHE.load(Ordering::Relaxed) {
                 // SAFETY: 2 is only ever stored by neon_aes_detect()
@@ -389,10 +450,13 @@ impl NeonAesToken {
     pub fn dangerously_disable_token_process_wide(
         disabled: bool,
     ) -> Result<(), crate::tokens::CompileTimeGuaranteedError> {
-        #[cfg(all(
-            target_feature = "neon",
-            target_feature = "aes",
-            not(feature = "testable_dispatch")
+        #[cfg(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "aes",
+                not(feature = "testable_dispatch")
+            )
         ))]
         {
             let _ = disabled;
@@ -402,10 +466,13 @@ impl NeonAesToken {
                 disable_flags: Self::DISABLE_TARGET_FEATURES,
             });
         }
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "aes",
-            not(feature = "testable_dispatch")
+        #[cfg(not(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "aes",
+                not(feature = "testable_dispatch")
+            )
         )))]
         {
             NEON_AES_DISABLED.store(disabled, Ordering::Relaxed);
@@ -420,10 +487,13 @@ impl NeonAesToken {
     /// Returns `Err` when all required features are compile-time enabled.
     #[allow(clippy::needless_return)]
     pub fn manually_disabled() -> Result<bool, crate::tokens::CompileTimeGuaranteedError> {
-        #[cfg(all(
-            target_feature = "neon",
-            target_feature = "aes",
-            not(feature = "testable_dispatch")
+        #[cfg(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "aes",
+                not(feature = "testable_dispatch")
+            )
         ))]
         {
             return Err(crate::tokens::CompileTimeGuaranteedError {
@@ -432,21 +502,27 @@ impl NeonAesToken {
                 disable_flags: Self::DISABLE_TARGET_FEATURES,
             });
         }
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "aes",
-            not(feature = "testable_dispatch")
+        #[cfg(not(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "aes",
+                not(feature = "testable_dispatch")
+            )
         )))]
         {
             Ok(NEON_AES_DISABLED.load(Ordering::Relaxed))
         }
     }
 }
-#[cfg(not(all(
-    target_feature = "neon",
-    target_feature = "aes",
-    not(feature = "testable_dispatch")
-)))]
+#[cfg(all(
+    not(target_endian = "big"),
+    not(all(
+        target_feature = "neon",
+        target_feature = "aes",
+        not(feature = "testable_dispatch")
+    ))
+))]
 #[cold]
 #[inline(never)]
 fn neon_aes_detect() -> Option<NeonAesToken> {
@@ -493,7 +569,13 @@ impl SimdToken for NeonSha3Token {
 
     #[inline]
     fn compiled_with() -> Option<bool> {
+        // Big-endian AArch64 (aarch64_be) disables NEON token selection (#257).
+        #[cfg(target_endian = "big")]
+        {
+            Some(false)
+        }
         #[cfg(all(
+            not(target_endian = "big"),
             target_feature = "neon",
             target_feature = "sha3",
             not(feature = "testable_dispatch")
@@ -501,11 +583,14 @@ impl SimdToken for NeonSha3Token {
         {
             Some(true)
         }
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "sha3",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(target_endian = "big"),
+            not(all(
+                target_feature = "neon",
+                target_feature = "sha3",
+                not(feature = "testable_dispatch")
+            ))
+        ))]
         {
             None
         }
@@ -513,8 +598,15 @@ impl SimdToken for NeonSha3Token {
 
     #[inline(always)]
     fn summon() -> Option<Self> {
+        // Big-endian AArch64 (aarch64_be) disables NEON token selection (#257).
+        #[cfg(target_endian = "big")]
+        {
+            None
+        }
+
         // Compile-time fast path (suppressed by testable_dispatch)
         #[cfg(all(
+            not(target_endian = "big"),
             target_feature = "neon",
             target_feature = "sha3",
             not(feature = "testable_dispatch")
@@ -527,11 +619,14 @@ impl SimdToken for NeonSha3Token {
         }
 
         // Runtime path with caching
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "sha3",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(target_endian = "big"),
+            not(all(
+                target_feature = "neon",
+                target_feature = "sha3",
+                not(feature = "testable_dispatch")
+            ))
+        ))]
         {
             match NEON_SHA3_CACHE.load(Ordering::Relaxed) {
                 // SAFETY: 2 is only ever stored by neon_sha3_detect()
@@ -626,10 +721,13 @@ impl NeonSha3Token {
     pub fn dangerously_disable_token_process_wide(
         disabled: bool,
     ) -> Result<(), crate::tokens::CompileTimeGuaranteedError> {
-        #[cfg(all(
-            target_feature = "neon",
-            target_feature = "sha3",
-            not(feature = "testable_dispatch")
+        #[cfg(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "sha3",
+                not(feature = "testable_dispatch")
+            )
         ))]
         {
             let _ = disabled;
@@ -639,10 +737,13 @@ impl NeonSha3Token {
                 disable_flags: Self::DISABLE_TARGET_FEATURES,
             });
         }
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "sha3",
-            not(feature = "testable_dispatch")
+        #[cfg(not(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "sha3",
+                not(feature = "testable_dispatch")
+            )
         )))]
         {
             NEON_SHA3_DISABLED.store(disabled, Ordering::Relaxed);
@@ -657,10 +758,13 @@ impl NeonSha3Token {
     /// Returns `Err` when all required features are compile-time enabled.
     #[allow(clippy::needless_return)]
     pub fn manually_disabled() -> Result<bool, crate::tokens::CompileTimeGuaranteedError> {
-        #[cfg(all(
-            target_feature = "neon",
-            target_feature = "sha3",
-            not(feature = "testable_dispatch")
+        #[cfg(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "sha3",
+                not(feature = "testable_dispatch")
+            )
         ))]
         {
             return Err(crate::tokens::CompileTimeGuaranteedError {
@@ -669,21 +773,27 @@ impl NeonSha3Token {
                 disable_flags: Self::DISABLE_TARGET_FEATURES,
             });
         }
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "sha3",
-            not(feature = "testable_dispatch")
+        #[cfg(not(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "sha3",
+                not(feature = "testable_dispatch")
+            )
         )))]
         {
             Ok(NEON_SHA3_DISABLED.load(Ordering::Relaxed))
         }
     }
 }
-#[cfg(not(all(
-    target_feature = "neon",
-    target_feature = "sha3",
-    not(feature = "testable_dispatch")
-)))]
+#[cfg(all(
+    not(target_endian = "big"),
+    not(all(
+        target_feature = "neon",
+        target_feature = "sha3",
+        not(feature = "testable_dispatch")
+    ))
+))]
 #[cold]
 #[inline(never)]
 fn neon_sha3_detect() -> Option<NeonSha3Token> {
@@ -731,7 +841,13 @@ impl SimdToken for NeonCrcToken {
 
     #[inline]
     fn compiled_with() -> Option<bool> {
+        // Big-endian AArch64 (aarch64_be) disables NEON token selection (#257).
+        #[cfg(target_endian = "big")]
+        {
+            Some(false)
+        }
         #[cfg(all(
+            not(target_endian = "big"),
             target_feature = "neon",
             target_feature = "crc",
             not(feature = "testable_dispatch")
@@ -739,11 +855,14 @@ impl SimdToken for NeonCrcToken {
         {
             Some(true)
         }
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "crc",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(target_endian = "big"),
+            not(all(
+                target_feature = "neon",
+                target_feature = "crc",
+                not(feature = "testable_dispatch")
+            ))
+        ))]
         {
             None
         }
@@ -751,8 +870,15 @@ impl SimdToken for NeonCrcToken {
 
     #[inline(always)]
     fn summon() -> Option<Self> {
+        // Big-endian AArch64 (aarch64_be) disables NEON token selection (#257).
+        #[cfg(target_endian = "big")]
+        {
+            None
+        }
+
         // Compile-time fast path (suppressed by testable_dispatch)
         #[cfg(all(
+            not(target_endian = "big"),
             target_feature = "neon",
             target_feature = "crc",
             not(feature = "testable_dispatch")
@@ -765,11 +891,14 @@ impl SimdToken for NeonCrcToken {
         }
 
         // Runtime path with caching
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "crc",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(target_endian = "big"),
+            not(all(
+                target_feature = "neon",
+                target_feature = "crc",
+                not(feature = "testable_dispatch")
+            ))
+        ))]
         {
             match NEON_CRC_CACHE.load(Ordering::Relaxed) {
                 // SAFETY: 2 is only ever stored by neon_crc_detect()
@@ -864,10 +993,13 @@ impl NeonCrcToken {
     pub fn dangerously_disable_token_process_wide(
         disabled: bool,
     ) -> Result<(), crate::tokens::CompileTimeGuaranteedError> {
-        #[cfg(all(
-            target_feature = "neon",
-            target_feature = "crc",
-            not(feature = "testable_dispatch")
+        #[cfg(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "crc",
+                not(feature = "testable_dispatch")
+            )
         ))]
         {
             let _ = disabled;
@@ -877,10 +1009,13 @@ impl NeonCrcToken {
                 disable_flags: Self::DISABLE_TARGET_FEATURES,
             });
         }
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "crc",
-            not(feature = "testable_dispatch")
+        #[cfg(not(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "crc",
+                not(feature = "testable_dispatch")
+            )
         )))]
         {
             NEON_CRC_DISABLED.store(disabled, Ordering::Relaxed);
@@ -895,10 +1030,13 @@ impl NeonCrcToken {
     /// Returns `Err` when all required features are compile-time enabled.
     #[allow(clippy::needless_return)]
     pub fn manually_disabled() -> Result<bool, crate::tokens::CompileTimeGuaranteedError> {
-        #[cfg(all(
-            target_feature = "neon",
-            target_feature = "crc",
-            not(feature = "testable_dispatch")
+        #[cfg(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "crc",
+                not(feature = "testable_dispatch")
+            )
         ))]
         {
             return Err(crate::tokens::CompileTimeGuaranteedError {
@@ -907,21 +1045,27 @@ impl NeonCrcToken {
                 disable_flags: Self::DISABLE_TARGET_FEATURES,
             });
         }
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "crc",
-            not(feature = "testable_dispatch")
+        #[cfg(not(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "crc",
+                not(feature = "testable_dispatch")
+            )
         )))]
         {
             Ok(NEON_CRC_DISABLED.load(Ordering::Relaxed))
         }
     }
 }
-#[cfg(not(all(
-    target_feature = "neon",
-    target_feature = "crc",
-    not(feature = "testable_dispatch")
-)))]
+#[cfg(all(
+    not(target_endian = "big"),
+    not(all(
+        target_feature = "neon",
+        target_feature = "crc",
+        not(feature = "testable_dispatch")
+    ))
+))]
 #[cold]
 #[inline(never)]
 fn neon_crc_detect() -> Option<NeonCrcToken> {
@@ -973,7 +1117,13 @@ impl SimdToken for Arm64V2Token {
 
     #[inline]
     fn compiled_with() -> Option<bool> {
+        // Big-endian AArch64 (aarch64_be) disables NEON token selection (#257).
+        #[cfg(target_endian = "big")]
+        {
+            Some(false)
+        }
         #[cfg(all(
+            not(target_endian = "big"),
             target_feature = "neon",
             target_feature = "crc",
             target_feature = "rdm",
@@ -986,16 +1136,19 @@ impl SimdToken for Arm64V2Token {
         {
             Some(true)
         }
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "crc",
-            target_feature = "rdm",
-            target_feature = "dotprod",
-            target_feature = "fp16",
-            target_feature = "aes",
-            target_feature = "sha2",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(target_endian = "big"),
+            not(all(
+                target_feature = "neon",
+                target_feature = "crc",
+                target_feature = "rdm",
+                target_feature = "dotprod",
+                target_feature = "fp16",
+                target_feature = "aes",
+                target_feature = "sha2",
+                not(feature = "testable_dispatch")
+            ))
+        ))]
         {
             None
         }
@@ -1003,8 +1156,15 @@ impl SimdToken for Arm64V2Token {
 
     #[inline(always)]
     fn summon() -> Option<Self> {
+        // Big-endian AArch64 (aarch64_be) disables NEON token selection (#257).
+        #[cfg(target_endian = "big")]
+        {
+            None
+        }
+
         // Compile-time fast path (suppressed by testable_dispatch)
         #[cfg(all(
+            not(target_endian = "big"),
             target_feature = "neon",
             target_feature = "crc",
             target_feature = "rdm",
@@ -1022,16 +1182,19 @@ impl SimdToken for Arm64V2Token {
         }
 
         // Runtime path with caching
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "crc",
-            target_feature = "rdm",
-            target_feature = "dotprod",
-            target_feature = "fp16",
-            target_feature = "aes",
-            target_feature = "sha2",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(target_endian = "big"),
+            not(all(
+                target_feature = "neon",
+                target_feature = "crc",
+                target_feature = "rdm",
+                target_feature = "dotprod",
+                target_feature = "fp16",
+                target_feature = "aes",
+                target_feature = "sha2",
+                not(feature = "testable_dispatch")
+            ))
+        ))]
         {
             match ARM64_V2_CACHE.load(Ordering::Relaxed) {
                 // SAFETY: 2 is only ever stored by arm64_v2_detect()
@@ -1149,15 +1312,18 @@ impl Arm64V2Token {
     pub fn dangerously_disable_token_process_wide(
         disabled: bool,
     ) -> Result<(), crate::tokens::CompileTimeGuaranteedError> {
-        #[cfg(all(
-            target_feature = "neon",
-            target_feature = "crc",
-            target_feature = "rdm",
-            target_feature = "dotprod",
-            target_feature = "fp16",
-            target_feature = "aes",
-            target_feature = "sha2",
-            not(feature = "testable_dispatch")
+        #[cfg(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "crc",
+                target_feature = "rdm",
+                target_feature = "dotprod",
+                target_feature = "fp16",
+                target_feature = "aes",
+                target_feature = "sha2",
+                not(feature = "testable_dispatch")
+            )
         ))]
         {
             let _ = disabled;
@@ -1167,15 +1333,18 @@ impl Arm64V2Token {
                 disable_flags: Self::DISABLE_TARGET_FEATURES,
             });
         }
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "crc",
-            target_feature = "rdm",
-            target_feature = "dotprod",
-            target_feature = "fp16",
-            target_feature = "aes",
-            target_feature = "sha2",
-            not(feature = "testable_dispatch")
+        #[cfg(not(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "crc",
+                target_feature = "rdm",
+                target_feature = "dotprod",
+                target_feature = "fp16",
+                target_feature = "aes",
+                target_feature = "sha2",
+                not(feature = "testable_dispatch")
+            )
         )))]
         {
             ARM64_V2_DISABLED.store(disabled, Ordering::Relaxed);
@@ -1192,15 +1361,18 @@ impl Arm64V2Token {
     /// Returns `Err` when all required features are compile-time enabled.
     #[allow(clippy::needless_return)]
     pub fn manually_disabled() -> Result<bool, crate::tokens::CompileTimeGuaranteedError> {
-        #[cfg(all(
-            target_feature = "neon",
-            target_feature = "crc",
-            target_feature = "rdm",
-            target_feature = "dotprod",
-            target_feature = "fp16",
-            target_feature = "aes",
-            target_feature = "sha2",
-            not(feature = "testable_dispatch")
+        #[cfg(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "crc",
+                target_feature = "rdm",
+                target_feature = "dotprod",
+                target_feature = "fp16",
+                target_feature = "aes",
+                target_feature = "sha2",
+                not(feature = "testable_dispatch")
+            )
         ))]
         {
             return Err(crate::tokens::CompileTimeGuaranteedError {
@@ -1209,31 +1381,37 @@ impl Arm64V2Token {
                 disable_flags: Self::DISABLE_TARGET_FEATURES,
             });
         }
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "crc",
-            target_feature = "rdm",
-            target_feature = "dotprod",
-            target_feature = "fp16",
-            target_feature = "aes",
-            target_feature = "sha2",
-            not(feature = "testable_dispatch")
+        #[cfg(not(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "crc",
+                target_feature = "rdm",
+                target_feature = "dotprod",
+                target_feature = "fp16",
+                target_feature = "aes",
+                target_feature = "sha2",
+                not(feature = "testable_dispatch")
+            )
         )))]
         {
             Ok(ARM64_V2_DISABLED.load(Ordering::Relaxed))
         }
     }
 }
-#[cfg(not(all(
-    target_feature = "neon",
-    target_feature = "crc",
-    target_feature = "rdm",
-    target_feature = "dotprod",
-    target_feature = "fp16",
-    target_feature = "aes",
-    target_feature = "sha2",
-    not(feature = "testable_dispatch")
-)))]
+#[cfg(all(
+    not(target_endian = "big"),
+    not(all(
+        target_feature = "neon",
+        target_feature = "crc",
+        target_feature = "rdm",
+        target_feature = "dotprod",
+        target_feature = "fp16",
+        target_feature = "aes",
+        target_feature = "sha2",
+        not(feature = "testable_dispatch")
+    ))
+))]
 #[cold]
 #[inline(never)]
 fn arm64_v2_detect() -> Option<Arm64V2Token> {
@@ -1289,7 +1467,13 @@ impl SimdToken for Arm64V3Token {
 
     #[inline]
     fn compiled_with() -> Option<bool> {
+        // Big-endian AArch64 (aarch64_be) disables NEON token selection (#257).
+        #[cfg(target_endian = "big")]
+        {
+            Some(false)
+        }
         #[cfg(all(
+            not(target_endian = "big"),
             target_feature = "neon",
             target_feature = "crc",
             target_feature = "rdm",
@@ -1307,21 +1491,24 @@ impl SimdToken for Arm64V3Token {
         {
             Some(true)
         }
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "crc",
-            target_feature = "rdm",
-            target_feature = "dotprod",
-            target_feature = "fp16",
-            target_feature = "aes",
-            target_feature = "sha2",
-            target_feature = "fhm",
-            target_feature = "fcma",
-            target_feature = "sha3",
-            target_feature = "i8mm",
-            target_feature = "bf16",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(target_endian = "big"),
+            not(all(
+                target_feature = "neon",
+                target_feature = "crc",
+                target_feature = "rdm",
+                target_feature = "dotprod",
+                target_feature = "fp16",
+                target_feature = "aes",
+                target_feature = "sha2",
+                target_feature = "fhm",
+                target_feature = "fcma",
+                target_feature = "sha3",
+                target_feature = "i8mm",
+                target_feature = "bf16",
+                not(feature = "testable_dispatch")
+            ))
+        ))]
         {
             None
         }
@@ -1329,8 +1516,15 @@ impl SimdToken for Arm64V3Token {
 
     #[inline(always)]
     fn summon() -> Option<Self> {
+        // Big-endian AArch64 (aarch64_be) disables NEON token selection (#257).
+        #[cfg(target_endian = "big")]
+        {
+            None
+        }
+
         // Compile-time fast path (suppressed by testable_dispatch)
         #[cfg(all(
+            not(target_endian = "big"),
             target_feature = "neon",
             target_feature = "crc",
             target_feature = "rdm",
@@ -1353,21 +1547,24 @@ impl SimdToken for Arm64V3Token {
         }
 
         // Runtime path with caching
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "crc",
-            target_feature = "rdm",
-            target_feature = "dotprod",
-            target_feature = "fp16",
-            target_feature = "aes",
-            target_feature = "sha2",
-            target_feature = "fhm",
-            target_feature = "fcma",
-            target_feature = "sha3",
-            target_feature = "i8mm",
-            target_feature = "bf16",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(target_endian = "big"),
+            not(all(
+                target_feature = "neon",
+                target_feature = "crc",
+                target_feature = "rdm",
+                target_feature = "dotprod",
+                target_feature = "fp16",
+                target_feature = "aes",
+                target_feature = "sha2",
+                target_feature = "fhm",
+                target_feature = "fcma",
+                target_feature = "sha3",
+                target_feature = "i8mm",
+                target_feature = "bf16",
+                not(feature = "testable_dispatch")
+            ))
+        ))]
         {
             match ARM64_V3_CACHE.load(Ordering::Relaxed) {
                 // SAFETY: 2 is only ever stored by arm64_v3_detect()
@@ -1502,20 +1699,23 @@ impl Arm64V3Token {
     pub fn dangerously_disable_token_process_wide(
         disabled: bool,
     ) -> Result<(), crate::tokens::CompileTimeGuaranteedError> {
-        #[cfg(all(
-            target_feature = "neon",
-            target_feature = "crc",
-            target_feature = "rdm",
-            target_feature = "dotprod",
-            target_feature = "fp16",
-            target_feature = "aes",
-            target_feature = "sha2",
-            target_feature = "fhm",
-            target_feature = "fcma",
-            target_feature = "sha3",
-            target_feature = "i8mm",
-            target_feature = "bf16",
-            not(feature = "testable_dispatch")
+        #[cfg(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "crc",
+                target_feature = "rdm",
+                target_feature = "dotprod",
+                target_feature = "fp16",
+                target_feature = "aes",
+                target_feature = "sha2",
+                target_feature = "fhm",
+                target_feature = "fcma",
+                target_feature = "sha3",
+                target_feature = "i8mm",
+                target_feature = "bf16",
+                not(feature = "testable_dispatch")
+            )
         ))]
         {
             let _ = disabled;
@@ -1525,20 +1725,23 @@ impl Arm64V3Token {
                 disable_flags: Self::DISABLE_TARGET_FEATURES,
             });
         }
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "crc",
-            target_feature = "rdm",
-            target_feature = "dotprod",
-            target_feature = "fp16",
-            target_feature = "aes",
-            target_feature = "sha2",
-            target_feature = "fhm",
-            target_feature = "fcma",
-            target_feature = "sha3",
-            target_feature = "i8mm",
-            target_feature = "bf16",
-            not(feature = "testable_dispatch")
+        #[cfg(not(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "crc",
+                target_feature = "rdm",
+                target_feature = "dotprod",
+                target_feature = "fp16",
+                target_feature = "aes",
+                target_feature = "sha2",
+                target_feature = "fhm",
+                target_feature = "fcma",
+                target_feature = "sha3",
+                target_feature = "i8mm",
+                target_feature = "bf16",
+                not(feature = "testable_dispatch")
+            )
         )))]
         {
             ARM64_V3_DISABLED.store(disabled, Ordering::Relaxed);
@@ -1553,20 +1756,23 @@ impl Arm64V3Token {
     /// Returns `Err` when all required features are compile-time enabled.
     #[allow(clippy::needless_return)]
     pub fn manually_disabled() -> Result<bool, crate::tokens::CompileTimeGuaranteedError> {
-        #[cfg(all(
-            target_feature = "neon",
-            target_feature = "crc",
-            target_feature = "rdm",
-            target_feature = "dotprod",
-            target_feature = "fp16",
-            target_feature = "aes",
-            target_feature = "sha2",
-            target_feature = "fhm",
-            target_feature = "fcma",
-            target_feature = "sha3",
-            target_feature = "i8mm",
-            target_feature = "bf16",
-            not(feature = "testable_dispatch")
+        #[cfg(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "crc",
+                target_feature = "rdm",
+                target_feature = "dotprod",
+                target_feature = "fp16",
+                target_feature = "aes",
+                target_feature = "sha2",
+                target_feature = "fhm",
+                target_feature = "fcma",
+                target_feature = "sha3",
+                target_feature = "i8mm",
+                target_feature = "bf16",
+                not(feature = "testable_dispatch")
+            )
         ))]
         {
             return Err(crate::tokens::CompileTimeGuaranteedError {
@@ -1575,41 +1781,47 @@ impl Arm64V3Token {
                 disable_flags: Self::DISABLE_TARGET_FEATURES,
             });
         }
-        #[cfg(not(all(
-            target_feature = "neon",
-            target_feature = "crc",
-            target_feature = "rdm",
-            target_feature = "dotprod",
-            target_feature = "fp16",
-            target_feature = "aes",
-            target_feature = "sha2",
-            target_feature = "fhm",
-            target_feature = "fcma",
-            target_feature = "sha3",
-            target_feature = "i8mm",
-            target_feature = "bf16",
-            not(feature = "testable_dispatch")
+        #[cfg(not(any(
+            target_endian = "big",
+            all(
+                target_feature = "neon",
+                target_feature = "crc",
+                target_feature = "rdm",
+                target_feature = "dotprod",
+                target_feature = "fp16",
+                target_feature = "aes",
+                target_feature = "sha2",
+                target_feature = "fhm",
+                target_feature = "fcma",
+                target_feature = "sha3",
+                target_feature = "i8mm",
+                target_feature = "bf16",
+                not(feature = "testable_dispatch")
+            )
         )))]
         {
             Ok(ARM64_V3_DISABLED.load(Ordering::Relaxed))
         }
     }
 }
-#[cfg(not(all(
-    target_feature = "neon",
-    target_feature = "crc",
-    target_feature = "rdm",
-    target_feature = "dotprod",
-    target_feature = "fp16",
-    target_feature = "aes",
-    target_feature = "sha2",
-    target_feature = "fhm",
-    target_feature = "fcma",
-    target_feature = "sha3",
-    target_feature = "i8mm",
-    target_feature = "bf16",
-    not(feature = "testable_dispatch")
-)))]
+#[cfg(all(
+    not(target_endian = "big"),
+    not(all(
+        target_feature = "neon",
+        target_feature = "crc",
+        target_feature = "rdm",
+        target_feature = "dotprod",
+        target_feature = "fp16",
+        target_feature = "aes",
+        target_feature = "sha2",
+        target_feature = "fhm",
+        target_feature = "fcma",
+        target_feature = "sha3",
+        target_feature = "i8mm",
+        target_feature = "bf16",
+        not(feature = "testable_dispatch")
+    ))
+))]
 #[cold]
 #[inline(never)]
 fn arm64_v3_detect() -> Option<Arm64V3Token> {

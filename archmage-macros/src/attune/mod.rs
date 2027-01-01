@@ -348,7 +348,7 @@ fn family(mut input: LightFn, args: Args) -> syn::Result<TokenStream> {
                 args.options.in_impl,
                 Some(quote!(__attune_proof)),
             );
-            let guard = gen_cfg_guard(tier.target_arch, gate);
+            let guard = crate::common::dispatch_guard(tier.target_arch, gate);
             dispatch_arms.push(if tier.name == "scalar" {
                 let invocation = forward(&forward_sig, &proof_name, args.options.in_impl, Some(quote!(::archmage::ScalarToken)));
                 quote!(#guard { break '__attune_dispatch #invocation; })

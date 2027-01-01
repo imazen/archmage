@@ -189,6 +189,61 @@ pub fn soft_float_smoke(x: f32) -> f32 {
     magemath::expf::try_exp(lanes.to_array()[0]).unwrap()
 }
 
+#[cfg(target_arch = "aarch64")]
+#[archmage::arcane]
+fn nested_leaf_neon(_t: NeonToken, v: f32) -> f32 {
+    v + 10.0
+}
+
+fn nested_leaf_scalar(_t: ScalarToken, v: f32) -> f32 {
+    v + 0.5
+}
+
+#[archmage::autoversion(neon)]
+pub fn nested_incant_in_autoversion(v: f32) -> f32 {
+    incant!(nested_leaf(v), [neon, scalar])
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "big"))]
+pub fn aarch64_be_smoke(x: f32) -> f32 {
+    // 1. All ARM64 tokens decline selection on big-endian AArch64.
+    assert!(NeonToken::summon().is_none());
+    assert_eq!(NeonToken::compiled_with(), Some(false));
+    assert!(Arm64V2Token::summon().is_none());
+    assert!(Arm64V3Token::summon().is_none());
+
+    // 2. Top-level dispatch no longer references NEON variants on aarch64_be,
+    //    so LE-only NEON leaves need no forwarding shim when called at top level.
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    fn le_only_neon(_t: NeonToken, v: f32) -> f32 {
+        v + 100.0
+    }
+    fn le_only_scalar(_t: ScalarToken, v: f32) -> f32 {
+        v + 1.0
+    }
+    let via_incant = incant!(le_only(x), [neon, scalar]);
+
+    // 3. Existing plain #[cfg(target_arch = "aarch64")] direct-call pattern
+    //    and magetypes::simd::neon types continue to compile on aarch64_be.
+    #[cfg(target_arch = "aarch64")]
+    #[archmage::arcane]
+    fn direct_neon(t: NeonToken, v: f32) -> f32 {
+        magetypes::simd::neon::f32x4::splat_t(t, v).to_array()[0]
+    }
+    #[cfg(target_arch = "aarch64")]
+    if let Some(t) = NeonToken::summon() {
+        return direct_neon(t, via_incant);
+    }
+
+    // 4. Nested dispatch inside an #[autoversion(neon)] variant compiles cleanly
+    //    on aarch64_be when the callee stays under plain target_arch = "aarch64",
+    //    and top-level dispatch selects the scalar arm at runtime.
+    let via_nested = nested_incant_in_autoversion(via_incant);
+    assert!((via_nested - (x + 1.5)).abs() < 1e-6);
+
+    magemath::expf::try_exp(via_incant).unwrap()
+}
+
 // ============================================================================
 // Smoke tests
 // ============================================================================

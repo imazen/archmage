@@ -47,7 +47,7 @@ fn pass_through<T: IntoConcreteToken>(token: T, x: f32) -> f32 {
                 break '__incant inner_v3(__t, x);
             }
         }
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
         {
             if let Some(__t) = __incant_token.as_neon() {
                 break '__incant inner_neon(__t, x);

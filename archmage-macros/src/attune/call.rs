@@ -304,7 +304,7 @@ fn selection_condition(caller: Option<Context<'_>>, selection: &Selection) -> Op
     } else {
         selection.tier.target_arch
     };
-    crate::common::cfg_condition(arch, selection.gate.as_deref())
+    crate::common::dispatch_condition(arch, selection.gate.as_deref())
 }
 
 fn branch_guard(condition: &Option<TokenStream>, guarantees: &[TokenStream]) -> TokenStream {

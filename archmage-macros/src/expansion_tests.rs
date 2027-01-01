@@ -1394,3 +1394,92 @@ fn x86_cfg_stripping_keeps_independent_user_gates() {
         other_feature.to_token_stream().to_string()
     );
 }
+
+#[test]
+fn aarch64_dispatch_arms_require_little_endian_while_definitions_stay_portable() {
+    let token_body = quote!(
+        fn kernel(_token: NeonToken, x: f32) -> f32 {
+            x
+        }
+    );
+    let default_body = quote!(
+        fn kernel(x: f32) -> f32 {
+            x
+        }
+    );
+    let generic_body = quote!(
+        fn kernel(_token: Token, x: f32) -> f32 {
+            x
+        }
+    );
+
+    let le_guard = quote!(all(target_arch = "aarch64", target_endian = "little")).to_string();
+    let le_prefix = le_guard.strip_suffix(')').unwrap();
+    let plain_arm = quote!(target_arch = "aarch64").to_string();
+
+    // Dispatch macros must require little-endian on every aarch64 dispatch arm.
+    let dispatch_cases = [
+        (
+            "incant",
+            incant_impl(syn::parse_quote!(
+                kernel(x),
+                [arm_v3, arm_v2, neon_aes, neon_sha3, neon_crc, neon, scalar]
+            )),
+        ),
+        ("attuned", {
+            let call: crate::attune::call::Call =
+                syn::parse_quote!(kernel(x), [_arm_v2_t, _neon_t, _scalar_t]);
+            call.expand(None, false)
+        }),
+        ("reattune", {
+            let call: crate::attune::call::Call =
+                syn::parse_quote!(kernel(x), [_arm_v3_t, _neon_t, _scalar_t]);
+            call.expand(None, true)
+        }),
+        (
+            "autoversion",
+            expand("autoversion", quote!(neon), default_body.clone()).unwrap(),
+        ),
+        (
+            "attune(dispatch)",
+            expand("attune", quote!(dispatch), default_body.clone()).unwrap(),
+        ),
+    ];
+    for (name, tokens) in dispatch_cases {
+        let output = tokens.to_string();
+        assert!(
+            output.contains(le_prefix),
+            "{name} dispatch arm did not require target_endian = \"little\"\n{output}"
+        );
+    }
+
+    // Definition macros keep plain `target_arch = "aarch64"` so existing
+    // `#[cfg(target_arch = "aarch64")]` downstream callers continue to compile
+    // on `aarch64_be` while `summon()` returns `None` at runtime.
+    let def_cases = [
+        ("arcane", expand("arcane", quote!(), token_body).unwrap()),
+        (
+            "rite",
+            expand("rite", quote!(neon), default_body.clone()).unwrap(),
+        ),
+        (
+            "magetypes",
+            expand("magetypes", quote!(neon, scalar), generic_body).unwrap(),
+        ),
+        (
+            "attune(make)",
+            expand("attune", quote!(make(_neon_t, _scalar_t)), default_body).unwrap(),
+        ),
+    ];
+    for (name, tokens) in def_cases {
+        let output = tokens.to_string();
+        assert!(
+            output.contains(&plain_arm),
+            "{name} did not emit an aarch64 definition guard\n{output}"
+        );
+        assert!(
+            !output.contains(le_prefix),
+            "{name} definition guard unexpectedly excluded aarch64_be\n{output}"
+        );
+    }
+}

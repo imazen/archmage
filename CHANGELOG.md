@@ -9,6 +9,10 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 
 ### [Unreleased]
 
+#### Fixed
+
+- Disable AArch64 NEON token selection (`NeonToken`, `NeonAesToken`, `NeonSha3Token`, `NeonCrcToken`, `Arm64V2Token`, `Arm64V3Token`) on big-endian AArch64 (`aarch64_be`, `target_endian = "big"`): `summon()` returns `None` and `compiled_with()` returns `Some(false)`, while token definitions stay available under `target_arch = "aarch64"` so existing downstream callers continue to compile without source breakage. Little-endian AArch64 is unchanged (#257).
+
 #### QUEUED DEPRECATIONS (next 0.9.x)
 
 - Use `SimdToken::summon()` instead of `SimdToken::attempt()` and `SimdToken::try_new()`.
@@ -89,6 +93,7 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 
 #### Fixed
 
+- Gate AArch64 NEON dispatch arms in `incant!`, `attuned!`, `reattune!`, `#[autoversion]`, and `#[attune(dispatch)]` on `all(target_arch = "aarch64", target_endian = "little")` so top-level dispatch no longer references NEON variants on `aarch64_be` and routes directly to scalar. Variant definitions remain under `target_arch = "aarch64"` for backwards compatibility; keep NEON functions under plain `target_arch = "aarch64"` if they are also called from inside other NEON variants. Little-endian AArch64 is unchanged (#257).
 - Reject receiver-only `_self = Type` proof discovery on explicitly typed receivers (`self: &Type`, `self: Box<Type>`, etc.) so an unrelated receiver type cannot enter a native `#[target_feature]` body without holding the declared proof token (#211).
 - Check callee shadowing against the emitted `format_ident!` callee identifier (stripping `r#` on raw-ident function names such as `fn r#move`) instead of a `format!`-rendered string (#211).
 
