@@ -389,7 +389,7 @@ pub(crate) fn autoversion_impl(mut input_fn: LightFn, args: AutoversionArgs) -> 
                 wasm_cfg_target_feature: !args.in_trait,
                 shared: SharedOptions {
                     cfg_feature: tier.feature_gate.clone(),
-                    dispatch_only: args.in_trait,
+                    dispatch_only: args.in_trait || tier.target_arch == Some("aarch64"),
                     ..Default::default()
                 },
                 ..Default::default()

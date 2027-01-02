@@ -89,7 +89,7 @@ impl Process for Filter {
         let _: () = <archmage::X64V3Token>::__ARCHMAGE_ASSERT_TIER_F38B284B;
         unsafe { __simd_inner_process_v3(self, __archmage_token, data) }
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     #[allow(dead_code)]
     #[inline(always)]
     fn process_neon(

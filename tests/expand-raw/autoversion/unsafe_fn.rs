@@ -82,7 +82,7 @@ unsafe fn process_v3(
     let _: () = <archmage::X64V3Token>::__ARCHMAGE_ASSERT_TIER_F38B284B;
     unsafe { __arcane_process_v3(__archmage_token, ptr, len) }
 }
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[doc(hidden)]
 #[target_feature(enable = "neon")]
 #[inline]
@@ -97,7 +97,7 @@ unsafe fn __arcane_process_neon(
     }
     s
 }
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[allow(dead_code)]
 #[inline(always)]
 unsafe fn process_neon(

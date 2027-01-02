@@ -72,7 +72,7 @@ fn process_v3(__archmage_token: archmage::X64V3Token, data: &[f32; 4]) -> f32 {
     let _: () = <archmage::X64V3Token>::__ARCHMAGE_ASSERT_TIER_F38B284B;
     unsafe { __arcane_process_v3(__archmage_token, data) }
 }
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[doc(hidden)]
 #[allow(deprecated)]
 #[target_feature(enable = "neon")]
@@ -80,7 +80,7 @@ fn process_v3(__archmage_token: archmage::X64V3Token, data: &[f32; 4]) -> f32 {
 fn __arcane_process_neon(_token: archmage::NeonToken, data: &[f32; 4]) -> f32 {
     data.iter().sum()
 }
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[allow(deprecated)]
 #[allow(dead_code)]
 #[inline(always)]

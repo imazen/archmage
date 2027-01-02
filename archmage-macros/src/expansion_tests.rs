@@ -1535,8 +1535,8 @@ fn aarch64_nested_dispatch_and_attune_dead_code_are_be_safe() {
     .unwrap()
     .to_string();
     assert!(
-        nested_autoversion.contains(&le_arm),
-        "autoversion NEON dispatch arm must require target_endian = little:\n{nested_autoversion}"
+        nested_autoversion.matches(&le_arm).count() >= 3,
+        "autoversion NEON sibling/wrapper + dispatch arm must require target_endian = little:\n{nested_autoversion}"
     );
     assert!(
         nested_autoversion.contains(&wasm_simd),
