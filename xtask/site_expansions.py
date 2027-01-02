@@ -18,10 +18,10 @@ OUTPUT = ROOT / "docs/site/static/expansions"
 TOOLCHAIN = "1.99.0"
 EXPAND = "cargo-expand 1.0.126"
 PRESETS = {
-    "x86_64": ("x86_64-unknown-linux-gnu", ""),
-    "x86_64-avx512": ("x86_64-unknown-linux-gnu", "avx512"),
-    "aarch64": ("aarch64-unknown-linux-gnu", ""),
-    "wasm32": ("wasm32-unknown-unknown", ""),
+    "x86_64": ("x86_64-unknown-linux-gnu", "", None),
+    "x86_64-avx512": ("x86_64-unknown-linux-gnu", "avx512", None),
+    "aarch64": ("aarch64-unknown-linux-gnu", "", None),
+    "wasm32": ("wasm32-unknown-unknown", "", 'target.wasm32-unknown-unknown.rustflags=["-C", "target-feature=+simd128"]'),
 }
 
 
@@ -47,8 +47,10 @@ def main():
     assert len(ids) == len(set(ids)) and set(ids) == set(sources), "fixture/index mismatch"
     expected = {}
     expected["source.rs"] = source
-    for preset, (target, features) in PRESETS.items():
+    for preset, (target, features, target_config) in PRESETS.items():
         common = ["--manifest-path", str(FIXTURE / "Cargo.toml"), "--lib", "--target", target]
+        if target_config:
+            common += ["--config", target_config]
         if features:
             common += ["--features", features]
         subprocess.run(["cargo", "check", *common], cwd=ROOT, env=env, check=True)
@@ -61,8 +63,9 @@ def main():
             )
             assert f"pub mod {name}" in expanded, f"missing module: {preset}/{name}"
             modules.append(f"// example: {name}\n" + expanded.strip() + "\n")
+        target_label = f"{target} (+simd128)" if target_config else target
         expected[f"{preset}.rs"] = (
-            f"// Rust {TOOLCHAIN}; {EXPAND}; {target}; features: {features or 'default'}\n"
+            f"// Rust {TOOLCHAIN}; {EXPAND}; {target_label}; features: {features or 'default'}\n"
             + "\n".join(modules)
         )
     changed = []
