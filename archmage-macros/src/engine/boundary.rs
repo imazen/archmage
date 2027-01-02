@@ -60,6 +60,10 @@ pub(crate) struct BoundaryOptions {
     /// wrapper holds no author code, so lint levels here never reach the
     /// author's body; on wasm32 (one function) and in nested mode they do.
     pub(crate) wrapper_attrs: TokenStream,
+    /// On wasm32, guard `#[target_feature]` behind `#[cfg_attr(target_feature = ...)]`
+    /// so sibling variants stay in scope under `#[cfg(target_arch = "wasm32")]`
+    /// without emitting `v128` instructions or `+simd128` tags on baseline builds.
+    pub(crate) wasm_cfg_target_feature: bool,
 }
 
 /// Shared implementation for arcane/attune(wrap) boundary macros.
@@ -408,6 +412,20 @@ pub(crate) fn arcane_impl_wasm_safe(
         input_fn.body
     };
 
+    let target_feature_tokens = if args.wasm_cfg_target_feature {
+        match tier_suffix {
+            Some("wasm128") => {
+                quote!(#[cfg_attr(target_feature = "simd128", target_feature(enable = "simd128"))])
+            }
+            Some("wasm128_relaxed") => quote!(#[cfg_attr(
+                all(target_feature = "simd128", target_feature = "relaxed-simd"),
+                target_feature(enable = "simd128,relaxed-simd")
+            )]),
+            _ => target_feature_tokens,
+        }
+    } else {
+        target_feature_tokens
+    };
     let body = braced_body(&input_fn.brace_token, body);
     quote! {
         #cfg_guard

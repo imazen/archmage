@@ -22,6 +22,7 @@ pub mod inferred_wrap {
 // example: direct_family
 pub mod direct_family {
     use archmage::prelude::*;
+    #[allow(dead_code)]
     #[target_feature(enable = "simd128")]
     #[inline]
     pub fn add_one_wasm128(x: u32) -> u32 {
@@ -60,22 +61,6 @@ pub mod proof_family {
 // example: dispatcher
 pub mod dispatcher {
     use archmage::prelude::*;
-    #[target_feature(enable = "simd128")]
-    #[inline]
-    fn __attune_scale_wasm128(values: &mut [f32], factor: f32) {
-        for value in values {
-            *value *= factor;
-        }
-    }
-    #[inline(always)]
-    #[allow(clippy::inline_always)]
-    fn __attune_scale_wasm128_t(
-        __attune_token: ::archmage::Wasm128Token,
-        values: &mut [f32],
-        factor: f32,
-    ) {
-        __attune_scale_wasm128(values, factor)
-    }
     #[inline]
     fn __attune_scale_scalar(values: &mut [f32], factor: f32) {
         for value in values {
@@ -93,15 +78,6 @@ pub mod dispatcher {
     }
     pub fn scale(values: &mut [f32], factor: f32) {
         '__attune_dispatch: {
-            {
-                if let Some(__attune_proof) = <::archmage::Wasm128Token as ::archmage::SimdToken>::summon() {
-                    break '__attune_dispatch __attune_scale_wasm128_t(
-                        __attune_proof,
-                        values,
-                        factor,
-                    );
-                }
-            }
             {
                 break '__attune_dispatch __attune_scale_scalar_t(
                     ::archmage::ScalarToken,
@@ -138,11 +114,6 @@ pub mod all_outputs {
     pub fn add_one(x: u32) -> u32 {
         '__attune_dispatch: {
             {
-                if let Some(__attune_proof) = <::archmage::Wasm128Token as ::archmage::SimdToken>::summon() {
-                    break '__attune_dispatch add_one_wasm128_t(__attune_proof, x);
-                }
-            }
-            {
                 break '__attune_dispatch add_one_scalar_t(::archmage::ScalarToken, x);
             }
         }
@@ -156,14 +127,6 @@ pub mod gates {
     #[inline]
     pub fn add_one_wasm128(x: u32) -> u32 {
         x + 1
-    }
-    #[inline(always)]
-    #[allow(clippy::inline_always)]
-    fn __attune_add_one_wasm128_t(
-        __attune_token: ::archmage::Wasm128Token,
-        x: u32,
-    ) -> u32 {
-        add_one_wasm128(x)
     }
     #[inline]
     pub fn add_one_scalar(x: u32) -> u32 {
@@ -179,14 +142,6 @@ pub mod gates {
     }
     pub fn add_one(x: u32) -> u32 {
         '__attune_dispatch: {
-            {
-                if let Some(__attune_proof) = <::archmage::Wasm128Token as ::archmage::SimdToken>::summon() {
-                    break '__attune_dispatch __attune_add_one_wasm128_t(
-                        __attune_proof,
-                        x,
-                    );
-                }
-            }
             {
                 break '__attune_dispatch __attune_add_one_scalar_t(
                     ::archmage::ScalarToken,
@@ -228,30 +183,6 @@ pub mod output_options {
 // example: vectors
 pub mod vectors {
     use archmage::prelude::*;
-    #[target_feature(enable = "simd128")]
-    #[inline]
-    fn __attune_scale_wasm128(values: &mut [f32], factor: f32) {
-        #[allow(non_camel_case_types, dead_code)]
-        type f32x8 = ::magetypes::simd::generic::f32x8<::archmage::Wasm128Token>;
-        let token = ::archmage::Wasm128Token::from_context();
-        let multiplier = f32x8::splat_t(token, factor);
-        let (chunks, tail) = f32x8::partition_slice_mut_t(token, values);
-        for chunk in chunks {
-            (f32x8::load_t(token, chunk) * multiplier).store(chunk);
-        }
-        for value in tail {
-            *value *= factor;
-        }
-    }
-    #[inline(always)]
-    #[allow(clippy::inline_always)]
-    fn __attune_scale_wasm128_t(
-        __attune_token: ::archmage::Wasm128Token,
-        values: &mut [f32],
-        factor: f32,
-    ) {
-        __attune_scale_wasm128(values, factor)
-    }
     #[inline]
     fn __attune_scale_scalar(values: &mut [f32], factor: f32) {
         #[allow(non_camel_case_types, dead_code)]
@@ -278,15 +209,6 @@ pub mod vectors {
     pub fn scale(values: &mut [f32], factor: f32) {
         '__attune_dispatch: {
             {
-                if let Some(__attune_proof) = <::archmage::Wasm128Token as ::archmage::SimdToken>::summon() {
-                    break '__attune_dispatch __attune_scale_wasm128_t(
-                        __attune_proof,
-                        values,
-                        factor,
-                    );
-                }
-            }
-            {
                 break '__attune_dispatch __attune_scale_scalar_t(
                     ::archmage::ScalarToken,
                     values,
@@ -300,6 +222,7 @@ pub mod vectors {
 // example: covered_calls
 pub mod covered_calls {
     use archmage::prelude::*;
+    #[allow(dead_code)]
     #[target_feature(enable = "simd128")]
     #[inline]
     fn scale_one_wasm128(value: f32, factor: f32) -> f32 {
@@ -308,22 +231,6 @@ pub mod covered_calls {
     #[inline]
     fn scale_one_scalar(value: f32, factor: f32) -> f32 {
         value * factor
-    }
-    #[target_feature(enable = "simd128")]
-    #[inline]
-    fn __attune_scale_wasm128(values: &mut [f32], factor: f32) {
-        for value in values {
-            *value = { '__attune_call_0: { { scale_one_wasm128(*value, factor) } } };
-        }
-    }
-    #[inline(always)]
-    #[allow(clippy::inline_always)]
-    fn __attune_scale_wasm128_t(
-        __attune_token: ::archmage::Wasm128Token,
-        values: &mut [f32],
-        factor: f32,
-    ) {
-        __attune_scale_wasm128(values, factor)
     }
     #[inline]
     fn __attune_scale_scalar(values: &mut [f32], factor: f32) {
@@ -343,15 +250,6 @@ pub mod covered_calls {
     pub fn scale(values: &mut [f32], factor: f32) {
         '__attune_dispatch: {
             {
-                if let Some(__attune_proof) = <::archmage::Wasm128Token as ::archmage::SimdToken>::summon() {
-                    break '__attune_dispatch __attune_scale_wasm128_t(
-                        __attune_proof,
-                        values,
-                        factor,
-                    );
-                }
-            }
-            {
                 break '__attune_dispatch __attune_scale_scalar_t(
                     ::archmage::ScalarToken,
                     values,
@@ -370,22 +268,6 @@ pub mod raw_register {
 // example: generic
 pub mod generic {
     use archmage::prelude::*;
-    #[target_feature(enable = "simd128")]
-    #[inline]
-    fn __attune_map_wasm128<F: Fn(f32) -> f32 + Copy>(values: &mut [f32], f: F) {
-        for value in values {
-            *value = f(*value);
-        }
-    }
-    #[inline(always)]
-    #[allow(clippy::inline_always)]
-    fn __attune_map_wasm128_t<F: Fn(f32) -> f32 + Copy>(
-        __attune_token: ::archmage::Wasm128Token,
-        values: &mut [f32],
-        f: F,
-    ) {
-        __attune_map_wasm128::<F>(values, f)
-    }
     #[inline]
     fn __attune_map_scalar<F: Fn(f32) -> f32 + Copy>(values: &mut [f32], f: F) {
         for value in values {
@@ -403,13 +285,6 @@ pub mod generic {
     }
     pub fn map<F: Fn(f32) -> f32 + Copy>(values: &mut [f32], f: F) {
         '__attune_dispatch: {
-            {
-                if let Some(__attune_proof) = <::archmage::Wasm128Token as ::archmage::SimdToken>::summon() {
-                    break '__attune_dispatch __attune_map_wasm128_t::<
-                        F,
-                    >(__attune_proof, values, f);
-                }
-            }
             {
                 break '__attune_dispatch __attune_map_scalar_t::<
                     F,
@@ -431,15 +306,6 @@ pub mod method {
                 *value *= self.0;
             }
         }
-        #[inline(always)]
-        #[allow(clippy::inline_always)]
-        fn __attune_scale_wasm128_t(
-            &self,
-            __attune_token: ::archmage::Wasm128Token,
-            values: &mut [f32],
-        ) {
-            self.scale_wasm128(values)
-        }
         #[inline]
         pub fn scale_scalar(&self, values: &mut [f32]) {
             for value in values {
@@ -457,12 +323,6 @@ pub mod method {
         }
         pub fn scale(&self, values: &mut [f32]) {
             '__attune_dispatch: {
-                {
-                    if let Some(__attune_proof) = <::archmage::Wasm128Token as ::archmage::SimdToken>::summon() {
-                        break '__attune_dispatch self
-                            .__attune_scale_wasm128_t(__attune_proof, values);
-                    }
-                }
                 {
                     break '__attune_dispatch self
                         .__attune_scale_scalar_t(::archmage::ScalarToken, values);

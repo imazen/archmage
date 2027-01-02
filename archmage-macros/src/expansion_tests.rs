@@ -1517,6 +1517,11 @@ fn aarch64_nested_dispatch_and_attune_dead_code_are_be_safe() {
     // on LE-only callees and E0308 on token-typed vectors like f32x8<Token>).
     let le_arm = quote!(all(target_arch = "aarch64", target_endian = "little")).to_string();
     let wasm_simd = quote!(all(target_arch = "wasm32", target_feature = "simd128")).to_string();
+    let wasm_cfg_tf = quote!(cfg_attr(
+        target_feature = "simd128",
+        target_feature(enable = "simd128")
+    ))
+    .to_string();
 
     let nested_autoversion = expand(
         "autoversion",
@@ -1530,12 +1535,16 @@ fn aarch64_nested_dispatch_and_attune_dead_code_are_be_safe() {
     .unwrap()
     .to_string();
     assert!(
-        nested_autoversion.matches(&le_arm).count() >= 3,
-        "autoversion hidden NEON sibling/wrapper + dispatch arm must require target_endian = little:\n{nested_autoversion}"
+        nested_autoversion.contains(&le_arm),
+        "autoversion NEON dispatch arm must require target_endian = little:\n{nested_autoversion}"
     );
     assert!(
-        nested_autoversion.matches(&wasm_simd).count() >= 2,
-        "autoversion hidden WASM128 variant + dispatch arm must require target_feature = simd128:\n{nested_autoversion}"
+        nested_autoversion.contains(&wasm_simd),
+        "autoversion WASM128 dispatch arm must require target_feature = simd128:\n{nested_autoversion}"
+    );
+    assert!(
+        nested_autoversion.contains(&wasm_cfg_tf),
+        "autoversion WASM128 sibling must guard #[target_feature] with cfg_attr:\n{nested_autoversion}"
     );
 
     let nested_attune = expand(

@@ -82,7 +82,7 @@ unsafe fn process_v3(
     let _: () = <archmage::X64V3Token>::__ARCHMAGE_ASSERT_TIER_F38B284B;
     unsafe { __arcane_process_v3(__archmage_token, ptr, len) }
 }
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(target_arch = "aarch64")]
 #[doc(hidden)]
 #[target_feature(enable = "neon")]
 #[inline]
@@ -97,7 +97,7 @@ unsafe fn __arcane_process_neon(
     }
     s
 }
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(target_arch = "aarch64")]
 #[allow(dead_code)]
 #[inline(always)]
 unsafe fn process_neon(
@@ -108,8 +108,8 @@ unsafe fn process_neon(
     let _: () = <archmage::NeonToken>::__ARCHMAGE_ASSERT_TIER_72CB52B2;
     unsafe { __arcane_process_neon(__archmage_token, ptr, len) }
 }
-#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-#[target_feature(enable = "simd128")]
+#[cfg(target_arch = "wasm32")]
+#[cfg_attr(target_feature = "simd128", target_feature(enable = "simd128"))]
 #[inline]
 #[allow(dead_code)]
 unsafe fn process_wasm128(

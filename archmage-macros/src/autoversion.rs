@@ -386,9 +386,10 @@ pub(crate) fn autoversion_impl(mut input_fn: LightFn, args: AutoversionArgs) -> 
                 self_type,
                 in_impl: !args.in_trait && args.in_impl,
                 wrapper_attrs: quote!(#[allow(dead_code)]),
+                wasm_cfg_target_feature: !args.in_trait,
                 shared: SharedOptions {
                     cfg_feature: tier.feature_gate.clone(),
-                    dispatch_only: true,
+                    dispatch_only: args.in_trait,
                     ..Default::default()
                 },
                 ..Default::default()
