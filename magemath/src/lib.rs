@@ -727,5 +727,5 @@ mod plan;
 pub mod powf;
 mod scalar1;
 mod soft_fma;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 mod wasm_fma;

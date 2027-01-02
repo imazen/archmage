@@ -58,7 +58,7 @@ impl SimdToken for Wasm128Token {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn summon() -> Option<Self> {
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         {
@@ -234,7 +234,7 @@ impl SimdToken for Wasm128RelaxedToken {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn summon() -> Option<Self> {
         #[cfg(all(
             target_arch = "wasm32",

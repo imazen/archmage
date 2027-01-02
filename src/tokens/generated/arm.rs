@@ -103,10 +103,39 @@ impl SimdToken for NeonToken {
             Some(unsafe { Self::from_context() })
         }
 
+        // No runtime detector and not compile-time enabled: fold directly to None
+        // so no_std builds dead-strip unreachable SIMD kernels and cache/detect code.
+        #[cfg(all(
+            not(target_endian = "big"),
+            not(all(target_feature = "neon")),
+            not(any(
+                feature = "std",
+                target_os = "windows",
+                all(
+                    target_vendor = "apple",
+                    any(target_os = "macos", target_abi = "macabi", target_abi = "sim")
+                )
+            ))
+        ))]
+        {
+            None
+        }
+
         // Runtime path with caching
         #[cfg(all(
             not(target_endian = "big"),
-            not(all(target_feature = "neon", not(feature = "testable_dispatch")))
+            not(all(target_feature = "neon", not(feature = "testable_dispatch"))),
+            not(all(
+                not(all(target_feature = "neon")),
+                not(any(
+                    feature = "std",
+                    target_os = "windows",
+                    all(
+                        target_vendor = "apple",
+                        any(target_os = "macos", target_abi = "macabi", target_abi = "sim")
+                    )
+                ))
+            ))
         ))]
         {
             match NEON_CACHE.load(Ordering::Relaxed) {
@@ -257,7 +286,18 @@ impl NeonToken {
 }
 #[cfg(all(
     not(target_endian = "big"),
-    not(all(target_feature = "neon", not(feature = "testable_dispatch")))
+    not(all(target_feature = "neon", not(feature = "testable_dispatch"))),
+    not(all(
+        not(all(target_feature = "neon")),
+        not(any(
+            feature = "std",
+            target_os = "windows",
+            all(
+                target_vendor = "apple",
+                any(target_os = "macos", target_abi = "macabi", target_abi = "sim")
+            )
+        ))
+    ))
 ))]
 #[cold]
 #[inline(never)]
@@ -354,6 +394,24 @@ impl SimdToken for NeonAesToken {
             Some(unsafe { Self::from_context() })
         }
 
+        // No runtime detector and not compile-time enabled: fold directly to None
+        // so no_std builds dead-strip unreachable SIMD kernels and cache/detect code.
+        #[cfg(all(
+            not(target_endian = "big"),
+            not(all(target_feature = "neon", target_feature = "aes")),
+            not(any(
+                feature = "std",
+                target_os = "windows",
+                all(
+                    target_vendor = "apple",
+                    any(target_os = "macos", target_abi = "macabi", target_abi = "sim")
+                )
+            ))
+        ))]
+        {
+            None
+        }
+
         // Runtime path with caching
         #[cfg(all(
             not(target_endian = "big"),
@@ -361,6 +419,17 @@ impl SimdToken for NeonAesToken {
                 target_feature = "neon",
                 target_feature = "aes",
                 not(feature = "testable_dispatch")
+            )),
+            not(all(
+                not(all(target_feature = "neon", target_feature = "aes")),
+                not(any(
+                    feature = "std",
+                    target_os = "windows",
+                    all(
+                        target_vendor = "apple",
+                        any(target_os = "macos", target_abi = "macabi", target_abi = "sim")
+                    )
+                ))
             ))
         ))]
         {
@@ -528,6 +597,17 @@ impl NeonAesToken {
         target_feature = "neon",
         target_feature = "aes",
         not(feature = "testable_dispatch")
+    )),
+    not(all(
+        not(all(target_feature = "neon", target_feature = "aes")),
+        not(any(
+            feature = "std",
+            target_os = "windows",
+            all(
+                target_vendor = "apple",
+                any(target_os = "macos", target_abi = "macabi", target_abi = "sim")
+            )
+        ))
     ))
 ))]
 #[cold]
@@ -626,6 +706,24 @@ impl SimdToken for NeonSha3Token {
             Some(unsafe { Self::from_context() })
         }
 
+        // No runtime detector and not compile-time enabled: fold directly to None
+        // so no_std builds dead-strip unreachable SIMD kernels and cache/detect code.
+        #[cfg(all(
+            not(target_endian = "big"),
+            not(all(target_feature = "neon", target_feature = "sha3")),
+            not(any(
+                feature = "std",
+                target_os = "windows",
+                all(
+                    target_vendor = "apple",
+                    any(target_os = "macos", target_abi = "macabi", target_abi = "sim")
+                )
+            ))
+        ))]
+        {
+            None
+        }
+
         // Runtime path with caching
         #[cfg(all(
             not(target_endian = "big"),
@@ -633,6 +731,17 @@ impl SimdToken for NeonSha3Token {
                 target_feature = "neon",
                 target_feature = "sha3",
                 not(feature = "testable_dispatch")
+            )),
+            not(all(
+                not(all(target_feature = "neon", target_feature = "sha3")),
+                not(any(
+                    feature = "std",
+                    target_os = "windows",
+                    all(
+                        target_vendor = "apple",
+                        any(target_os = "macos", target_abi = "macabi", target_abi = "sim")
+                    )
+                ))
             ))
         ))]
         {
@@ -800,6 +909,17 @@ impl NeonSha3Token {
         target_feature = "neon",
         target_feature = "sha3",
         not(feature = "testable_dispatch")
+    )),
+    not(all(
+        not(all(target_feature = "neon", target_feature = "sha3")),
+        not(any(
+            feature = "std",
+            target_os = "windows",
+            all(
+                target_vendor = "apple",
+                any(target_os = "macos", target_abi = "macabi", target_abi = "sim")
+            )
+        ))
     ))
 ))]
 #[cold]
@@ -899,6 +1019,24 @@ impl SimdToken for NeonCrcToken {
             Some(unsafe { Self::from_context() })
         }
 
+        // No runtime detector and not compile-time enabled: fold directly to None
+        // so no_std builds dead-strip unreachable SIMD kernels and cache/detect code.
+        #[cfg(all(
+            not(target_endian = "big"),
+            not(all(target_feature = "neon", target_feature = "crc")),
+            not(any(
+                feature = "std",
+                target_os = "windows",
+                all(
+                    target_vendor = "apple",
+                    any(target_os = "macos", target_abi = "macabi", target_abi = "sim")
+                )
+            ))
+        ))]
+        {
+            None
+        }
+
         // Runtime path with caching
         #[cfg(all(
             not(target_endian = "big"),
@@ -906,6 +1044,17 @@ impl SimdToken for NeonCrcToken {
                 target_feature = "neon",
                 target_feature = "crc",
                 not(feature = "testable_dispatch")
+            )),
+            not(all(
+                not(all(target_feature = "neon", target_feature = "crc")),
+                not(any(
+                    feature = "std",
+                    target_os = "windows",
+                    all(
+                        target_vendor = "apple",
+                        any(target_os = "macos", target_abi = "macabi", target_abi = "sim")
+                    )
+                ))
             ))
         ))]
         {
@@ -1073,6 +1222,17 @@ impl NeonCrcToken {
         target_feature = "neon",
         target_feature = "crc",
         not(feature = "testable_dispatch")
+    )),
+    not(all(
+        not(all(target_feature = "neon", target_feature = "crc")),
+        not(any(
+            feature = "std",
+            target_os = "windows",
+            all(
+                target_vendor = "apple",
+                any(target_os = "macos", target_abi = "macabi", target_abi = "sim")
+            )
+        ))
     ))
 ))]
 #[cold]
@@ -1191,6 +1351,32 @@ impl SimdToken for Arm64V2Token {
             Some(unsafe { Self::from_context() })
         }
 
+        // No runtime detector and not compile-time enabled: fold directly to None
+        // so no_std builds dead-strip unreachable SIMD kernels and cache/detect code.
+        #[cfg(all(
+            not(target_endian = "big"),
+            not(all(
+                target_feature = "neon",
+                target_feature = "crc",
+                target_feature = "rdm",
+                target_feature = "dotprod",
+                target_feature = "fp16",
+                target_feature = "aes",
+                target_feature = "sha2"
+            )),
+            not(any(
+                feature = "std",
+                target_os = "windows",
+                all(
+                    target_vendor = "apple",
+                    any(target_os = "macos", target_abi = "macabi", target_abi = "sim")
+                )
+            ))
+        ))]
+        {
+            None
+        }
+
         // Runtime path with caching
         #[cfg(all(
             not(target_endian = "big"),
@@ -1203,6 +1389,25 @@ impl SimdToken for Arm64V2Token {
                 target_feature = "aes",
                 target_feature = "sha2",
                 not(feature = "testable_dispatch")
+            )),
+            not(all(
+                not(all(
+                    target_feature = "neon",
+                    target_feature = "crc",
+                    target_feature = "rdm",
+                    target_feature = "dotprod",
+                    target_feature = "fp16",
+                    target_feature = "aes",
+                    target_feature = "sha2"
+                )),
+                not(any(
+                    feature = "std",
+                    target_os = "windows",
+                    all(
+                        target_vendor = "apple",
+                        any(target_os = "macos", target_abi = "macabi", target_abi = "sim")
+                    )
+                ))
             ))
         ))]
         {
@@ -1420,6 +1625,25 @@ impl Arm64V2Token {
         target_feature = "aes",
         target_feature = "sha2",
         not(feature = "testable_dispatch")
+    )),
+    not(all(
+        not(all(
+            target_feature = "neon",
+            target_feature = "crc",
+            target_feature = "rdm",
+            target_feature = "dotprod",
+            target_feature = "fp16",
+            target_feature = "aes",
+            target_feature = "sha2"
+        )),
+        not(any(
+            feature = "std",
+            target_os = "windows",
+            all(
+                target_vendor = "apple",
+                any(target_os = "macos", target_abi = "macabi", target_abi = "sim")
+            )
+        ))
     ))
 ))]
 #[cold]
@@ -1557,6 +1781,30 @@ impl SimdToken for Arm64V3Token {
             Some(unsafe { Self::from_context() })
         }
 
+        // No runtime detector and not compile-time enabled: fold directly to None
+        // so no_std builds dead-strip unreachable SIMD kernels and cache/detect code.
+        #[cfg(all(
+            not(target_endian = "big"),
+            not(all(
+                target_feature = "neon",
+                target_feature = "crc",
+                target_feature = "rdm",
+                target_feature = "dotprod",
+                target_feature = "fp16",
+                target_feature = "aes",
+                target_feature = "sha2",
+                target_feature = "fhm",
+                target_feature = "fcma",
+                target_feature = "sha3",
+                target_feature = "i8mm",
+                target_feature = "bf16"
+            )),
+            not(any(feature = "std", target_os = "windows"))
+        ))]
+        {
+            None
+        }
+
         // Runtime path with caching
         #[cfg(all(
             not(target_endian = "big"),
@@ -1574,6 +1822,23 @@ impl SimdToken for Arm64V3Token {
                 target_feature = "i8mm",
                 target_feature = "bf16",
                 not(feature = "testable_dispatch")
+            )),
+            not(all(
+                not(all(
+                    target_feature = "neon",
+                    target_feature = "crc",
+                    target_feature = "rdm",
+                    target_feature = "dotprod",
+                    target_feature = "fp16",
+                    target_feature = "aes",
+                    target_feature = "sha2",
+                    target_feature = "fhm",
+                    target_feature = "fcma",
+                    target_feature = "sha3",
+                    target_feature = "i8mm",
+                    target_feature = "bf16"
+                )),
+                not(any(feature = "std", target_os = "windows"))
             ))
         ))]
         {
@@ -1831,6 +2096,23 @@ impl Arm64V3Token {
         target_feature = "i8mm",
         target_feature = "bf16",
         not(feature = "testable_dispatch")
+    )),
+    not(all(
+        not(all(
+            target_feature = "neon",
+            target_feature = "crc",
+            target_feature = "rdm",
+            target_feature = "dotprod",
+            target_feature = "fp16",
+            target_feature = "aes",
+            target_feature = "sha2",
+            target_feature = "fhm",
+            target_feature = "fcma",
+            target_feature = "sha3",
+            target_feature = "i8mm",
+            target_feature = "bf16"
+        )),
+        not(any(feature = "std", target_os = "windows"))
     ))
 ))]
 #[cold]

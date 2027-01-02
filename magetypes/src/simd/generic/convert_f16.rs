@@ -638,7 +638,7 @@ fn neon_f16_encode_select(token: archmage::NeonToken, input: &[f32], output: &mu
 // 1.89 MSRV) is a false positive here — the gate guarantees ≥ 1.94. Allow it.
 #[allow(clippy::incompatible_msrv)]
 #[archmage::attune(wrap, import_intrinsics)]
-fn neon_f16_decode_hw(token: archmage::Arm64V2Token, input: &[u16], output: &mut [f32]) {
+fn neon_f16_decode_hw(_token: archmage::Arm64V2Token, input: &[u16], output: &mut [f32]) {
     let (in4, in_tail) = input.as_chunks::<4>();
     let (out4, out_tail) = output.as_chunks_mut::<4>();
     for (inp, out) in in4.iter().zip(out4.iter_mut()) {
@@ -652,8 +652,9 @@ fn neon_f16_decode_hw(token: archmage::Arm64V2Token, input: &[u16], output: &mut
         let f = vcvt_f32_f16(h);
         vst1q_f32(out, f);
     }
-    // Scalar tail: reuse the branchless software kernel for bit-identity.
-    f16_to_f32_slice_soft(token.neon(), in_tail, out_tail);
+    // Tail has < 4 elements: go directly to the scalar helper so debug and
+    // unoptimized builds never instantiate the 4-lane software vector loop.
+    decode_half_scalar(in_tail, out_tail);
 }
 
 /// Hardware NEON-f16 encode kernel: `&[f32]` → `&mut [u16]` via `vcvt_f16_f32`
@@ -670,7 +671,7 @@ fn neon_f16_decode_hw(token: archmage::Arm64V2Token, input: &[u16], output: &mut
 // `incompatible_msrv` cannot see it, so we allow the (here false-positive) lint.
 #[allow(clippy::incompatible_msrv)]
 #[archmage::attune(wrap, import_intrinsics)]
-fn neon_f16_encode_hw(token: archmage::Arm64V2Token, input: &[f32], output: &mut [u16]) {
+fn neon_f16_encode_hw(_token: archmage::Arm64V2Token, input: &[f32], output: &mut [u16]) {
     let (in4, in_tail) = input.as_chunks::<4>();
     let (out4, out_tail) = output.as_chunks_mut::<4>();
     for (inp, out) in in4.iter().zip(out4.iter_mut()) {
@@ -681,8 +682,8 @@ fn neon_f16_encode_hw(token: archmage::Arm64V2Token, input: &[f32], output: &mut
         let h_u16 = vreinterpret_u16_f16(h);
         vst1_u16(out, h_u16);
     }
-    // Scalar tail: reuse the branchless software kernel for bit-identity.
-    f32_to_f16_slice_soft(token.neon(), in_tail, out_tail);
+    // Tail has < 4 elements: go directly to the scalar helper.
+    encode_half_scalar(in_tail, out_tail);
 }
 
 // ----------------------------------------------------------------------------
@@ -808,7 +809,7 @@ fn f16c_encode_v4(token: archmage::X64V4Token, input: &[f32], output: &mut [u16]
 /// feature-enabled codegen region. Processes 8 lanes per `_mm256_cvtph_ps`,
 /// then 4 per `_mm_cvtph_ps`, then a scalar tail through the software kernel.
 #[archmage::attune(wrap, import_intrinsics)]
-fn f16c_decode_v3(token: archmage::X64V3Token, input: &[u16], output: &mut [f32]) {
+fn f16c_decode_v3(_token: archmage::X64V3Token, input: &[u16], output: &mut [f32]) {
     // Memory ops use archmage's safe `safe_unaligned_simd` re-exports (loads
     // take `&[T; N]`, stores take `&mut [T; N]`) — no raw pointers, no
     // `unsafe`. The conversion intrinsics are value ops, safe inside the
@@ -832,14 +833,14 @@ fn f16c_decode_v3(token: archmage::X64V3Token, input: &[u16], output: &mut [f32]
         let f = _mm_cvtph_ps(h);
         _mm_storeu_ps(out, f);
     }
-    // Scalar tail: reuse the branchless software kernel for bit-identity.
-    f16_to_f32_slice_soft(token, in_tail, out_tail);
+    // Tail has < 4 elements: go directly to the scalar helper.
+    decode_half_scalar(in_tail, out_tail);
 }
 
 /// F16C encode kernel: `&[f32]` → `&mut [u16]` using `vcvtps2ph` with
 /// round-to-nearest-even. See [`f16c_decode_v3`] for the `#[attune(wrap)]` rationale.
 #[archmage::attune(wrap, import_intrinsics)]
-fn f16c_encode_v3(token: archmage::X64V3Token, input: &[f32], output: &mut [u16]) {
+fn f16c_encode_v3(_token: archmage::X64V3Token, input: &[f32], output: &mut [u16]) {
     let (in8, in_rest) = input.as_chunks::<8>();
     let (out8, out_rest) = output.as_chunks_mut::<8>();
     for (inp, out) in in8.iter().zip(out8.iter_mut()) {
@@ -861,8 +862,8 @@ fn f16c_encode_v3(token: archmage::X64V3Token, input: &[f32], output: &mut [u16]
         _mm_storeu_si128(&mut tmp, h);
         out.copy_from_slice(&tmp[..4]);
     }
-    // Scalar tail: reuse the branchless software kernel for bit-identity.
-    f32_to_f16_slice_soft(token, in_tail, out_tail);
+    // Tail has < 4 elements: go directly to the scalar helper.
+    encode_half_scalar(in_tail, out_tail);
 }
 
 /// Software (branchless, portable) f16→f32 slice kernel. Always correct on

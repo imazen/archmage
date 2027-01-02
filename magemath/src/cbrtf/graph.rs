@@ -218,20 +218,36 @@ impl<K: Kernel> CfgSource for ConstCfg<K> {
     }
 }
 
-#[cfg(all(target_arch = "wasm32", not(debug_assertions)))]
+#[cfg(all(
+    target_arch = "wasm32",
+    target_feature = "simd128",
+    not(debug_assertions)
+))]
 struct WasmSliceCfg<K: Kernel, const RELAXED: bool>(core::marker::PhantomData<K>);
 
-#[cfg(all(target_arch = "wasm32", not(debug_assertions)))]
+#[cfg(all(
+    target_arch = "wasm32",
+    target_feature = "simd128",
+    not(debug_assertions)
+))]
 impl<K: Kernel, const RELAXED: bool> Clone for WasmSliceCfg<K, RELAXED> {
     #[inline(always)]
     fn clone(&self) -> Self {
         *self
     }
 }
-#[cfg(all(target_arch = "wasm32", not(debug_assertions)))]
+#[cfg(all(
+    target_arch = "wasm32",
+    target_feature = "simd128",
+    not(debug_assertions)
+))]
 impl<K: Kernel, const RELAXED: bool> Copy for WasmSliceCfg<K, RELAXED> {}
 
-#[cfg(all(target_arch = "wasm32", not(debug_assertions)))]
+#[cfg(all(
+    target_arch = "wasm32",
+    target_feature = "simd128",
+    not(debug_assertions)
+))]
 impl<K: Kernel, const RELAXED: bool> CfgSource for WasmSliceCfg<K, RELAXED> {
     #[inline(always)]
     fn backend(self) -> bool {
@@ -509,7 +525,24 @@ fn eval_profile<V: F32Lanes, K: Kernel>(token: V::Token, input: V) -> Result<V, 
 
 macro_rules! narrow_kernel_entries {
     ($cfg_entry:ident, $const_entry:ident, $float:ident, $lanes:literal) => {
-        #[archmage::attune(_*_t)]
+        #[archmage::attune(_v3_t, _neon_t, _scalar_t)]
+        pub(super) fn $cfg_entry(
+            token: Token,
+            input: [f32; $lanes],
+            backend: bool,
+            cfg: KernelCfg,
+        ) -> Result<[f32; $lanes], CbrtfError> {
+            eval_dbg(
+                token,
+                magetypes::simd::generic::$float::from_array_t(token, input),
+                backend,
+                cfg,
+            )
+            .map(|result| result.to_array())
+        }
+
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        #[archmage::attune(_wasm128_t)]
         pub(super) fn $cfg_entry(
             token: Token,
             input: [f32; $lanes],
@@ -526,7 +559,24 @@ macro_rules! narrow_kernel_entries {
         }
 
         #[cfg(not(debug_assertions))]
-        #[archmage::attune(_*_t)]
+        #[archmage::attune(_v3_t, _neon_t, _scalar_t)]
+        pub(super) fn $const_entry<K: Kernel>(
+            token: Token,
+            input: [f32; $lanes],
+        ) -> Result<[f32; $lanes], CbrtfError> {
+            eval_profile::<_, K>(
+                token,
+                magetypes::simd::generic::$float::from_array_t(token, input),
+            )
+            .map(|result| result.to_array())
+        }
+
+        #[cfg(all(
+            target_arch = "wasm32",
+            target_feature = "simd128",
+            not(debug_assertions)
+        ))]
+        #[archmage::attune(_wasm128_t)]
         pub(super) fn $const_entry<K: Kernel>(
             token: Token,
             input: [f32; $lanes],
@@ -544,7 +594,24 @@ narrow_kernel_entries!(kernel4_cfg, kernel4_with, f32x4, 4);
 narrow_kernel_entries!(kernel8_cfg, kernel8_with, f32x8, 8);
 
 #[cfg(feature = "w512")]
-#[archmage::attune(_*_t, +v4(cfg(avx512)))]
+#[archmage::attune(_*_t, -wasm128, +v4(cfg(avx512)))]
+pub(super) fn kernel16_cfg(
+    token: Token,
+    input: [f32; 16],
+    backend: bool,
+    cfg: KernelCfg,
+) -> Result<[f32; 16], CbrtfError> {
+    eval_dbg(
+        token,
+        magetypes::simd::generic::f32x16::from_array_t(token, input),
+        backend,
+        cfg,
+    )
+    .map(|result| result.to_array())
+}
+
+#[cfg(all(feature = "w512", target_arch = "wasm32", target_feature = "simd128"))]
+#[archmage::attune(_wasm128_t)]
 pub(super) fn kernel16_cfg(
     token: Token,
     input: [f32; 16],
@@ -561,7 +628,25 @@ pub(super) fn kernel16_cfg(
 }
 
 #[cfg(all(feature = "w512", not(debug_assertions)))]
-#[archmage::attune(_*_t, +v4(cfg(avx512)))]
+#[archmage::attune(_*_t, -wasm128, +v4(cfg(avx512)))]
+pub(super) fn kernel16_with<K: Kernel>(
+    token: Token,
+    input: [f32; 16],
+) -> Result<[f32; 16], CbrtfError> {
+    eval_profile::<_, K>(
+        token,
+        magetypes::simd::generic::f32x16::from_array_t(token, input),
+    )
+    .map(|result| result.to_array())
+}
+
+#[cfg(all(
+    feature = "w512",
+    target_arch = "wasm32",
+    target_feature = "simd128",
+    not(debug_assertions)
+))]
+#[archmage::attune(_wasm128_t)]
 pub(super) fn kernel16_with<K: Kernel>(
     token: Token,
     input: [f32; 16],
@@ -644,6 +729,7 @@ pub(super) fn slice8_cfg(
     Ok(())
 }
 
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 #[archmage::attune(_wasm128_t)]
 pub(super) fn slice4_cfg(
     token: Token,
@@ -718,7 +804,11 @@ pub(super) fn slice8_with<K: Kernel>(
     Ok(())
 }
 
-#[cfg(not(debug_assertions))]
+#[cfg(all(
+    target_arch = "wasm32",
+    target_feature = "simd128",
+    not(debug_assertions)
+))]
 #[archmage::attune(_wasm128_t)]
 pub(super) fn slice4_with<K: Kernel, const RELAXED: bool>(
     token: Token,
