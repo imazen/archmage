@@ -296,8 +296,11 @@ wider type, because each part keeps its own accumulator. At 64 floats the
 `f32x16` versions took up to 20% longer.
 
 Three costs remain. Each `f32x16` value takes two registers on AVX2 and four on
-NEON. Reductions such as `reduce_add` run once per part. A wider chunk leaves a
-longer scalar tail. [Polyfills](https://imazen.github.io/archmage/magetypes/cross-platform/polyfills/) has the
+NEON. Chunk-sum reductions (`reduce_add` on W512 and WASM `f64x4`) run once per
+part to preserve 0.9.x floating-point association (extrema reductions
+`reduce_min`/`reduce_max` fold sub-vectors lane-wise before one horizontal
+reduction). A wider chunk leaves a longer scalar tail.
+[Polyfills](https://imazen.github.io/archmage/magetypes/cross-platform/polyfills/) has the
 numbers.
 
 ## Safety
@@ -324,8 +327,9 @@ has the details.
 - A vector wider than the CPU's registers is a polyfill. It runs as two or
   four native operations, and each value takes that many registers: see
   [Polyfills](#polyfills).
-- SIMD tiers cover x86-64, AArch64 and WASM. Other targets run the scalar
-  backend.
+- SIMD tiers cover little-endian x86-64 with SSE2, little-endian AArch64, and
+  WASM SIMD128. Other targets — including 32-bit x86, soft-float x86-64, and
+  big-endian AArch64 (`aarch64_be`) — run the scalar backend.
 - With the `avx512` feature, AVX-512 tokens also support the 128- and
   256-bit float and integer types. Narrower integer, f64, conversion and
   bitcast operations delegate to V3 (with AVX-512VL overrides where faster on
@@ -343,27 +347,20 @@ has the details.
 
 MIT OR Apache-2.0
 
-## Image tech I maintain
+## Part of the Imazen Ecosystem
 
 | | |
 |:--|:--|
-| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenbitmaps] · [heic] · [zentiff] · [zenpdf] · [zensvg] · [zenjp2] · [zenraw] · [ultrahdr] |
-| Codec internals | [zenjxl-decoder] · [jxl-encoder] · [zenrav1e] · [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] |
-| Compression | [zenflate] · [zenzop] · [zenzstd] |
-| Processing | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] |
-| Pixels & color | [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] |
-| Pipeline & framework | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zentract] |
-| Metrics | [zensim] · [fast-ssim2] · [butteraugli] · [zenmetrics] · [resamplescope-rs] |
-| Pickers & ML | [zenanalyze] · [zenpredict] · [zenpicker] |
-| Products | [Imageflow] image engine ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) |
+| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenjxl-decoder] · [jxl-encoder] · [zenbitmaps] · [zentiff] · [ultrahdr] |
+| Internals & compression | [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] · [zenav1-svt] · [zenflate] · [zenzstd] · [zenhash] |
+| Processing & color | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] · [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] · [zenyuv] · [lcms] |
+| Pipeline, metrics & ML | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zensim] · [zensim-regress] · [fast-ssim2] · [butteraugli] · [zenanalyze] · [zenpredict] · [zenpicker] · [zenanalyze-api] · [imazen-26] |
+| Rust foundations | [archmage] · **magetypes** · [magemath] · [enough] · [how-far] · [how-far-really] · [whereat] · [zenbench] · [winarm-cpufeatures] · [cargo-copter] · [cargo-read] |
+| Products & catalog | [Imageflow] ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) · [All 80+ crates & support tiers](https://www.imazen.io/open-source) · [All Products Pack](https://www.imazen.io/pricing) |
 
-<sub>¹ pure-Rust, `#![forbid(unsafe_code)]` codecs, as of 2026</sub>
+<sub>¹ 100% safe, pure-Rust codecs</sub>
 
-### General Rust awesomeness
-
-[zenbench] · [archmage] · **magetypes** · [magemath] · [enough] · [whereat] · [cargo-copter]
-
-[Open source](https://www.imazen.io/open-source) · [@imazen](https://github.com/imazen) · [@lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith)
+[Imazen Open Source](https://www.imazen.io/open-source) · [All Products Pack ($1+)](https://www.imazen.io/pricing) · [@imazen](https://github.com/imazen) · [@lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith)
 
 [zenjpeg]: https://github.com/imazen/zenjpeg
 [zenpng]: https://github.com/imazen/zenpng
@@ -371,54 +368,55 @@ MIT OR Apache-2.0
 [zengif]: https://github.com/imazen/zengif
 [zenavif]: https://github.com/imazen/zenavif
 [zenjxl]: https://github.com/imazen/zenjxl
-[zenbitmaps]: https://github.com/imazen/zenbitmaps
-[heic]: https://github.com/imazen/heic
-[zentiff]: https://github.com/imazen/zentiff
-[zenpdf]: https://github.com/imazen/zenpdf
-[zensvg]: https://github.com/imazen/zenextras
-[zenjp2]: https://github.com/imazen/zenextras
-[zenraw]: https://github.com/imazen/zenraw
-[ultrahdr]: https://github.com/imazen/ultrahdr
 [zenjxl-decoder]: https://github.com/imazen/zenjxl-decoder
 [jxl-encoder]: https://github.com/imazen/jxl-encoder
-[zenrav1e]: https://github.com/imazen/zenrav1e
+[zenbitmaps]: https://github.com/imazen/zenbitmaps
+[zentiff]: https://github.com/imazen/zenextras
+[ultrahdr]: https://github.com/imazen/ultrahdr
 [rav1d-safe]: https://github.com/imazen/rav1d-safe
-[zenavif-parse]: https://github.com/imazen/zenavif-parse
-[zenavif-serialize]: https://github.com/imazen/zenavif-serialize
+[zenavif-parse]: https://github.com/imazen/zenavif
+[zenavif-serialize]: https://github.com/imazen/zenavif
+[zenav1-svt]: https://github.com/imazen/zenav1-svt
 [zenflate]: https://github.com/imazen/zenflate
-[zenzop]: https://github.com/imazen/zenzop
 [zenzstd]: https://github.com/imazen/zenzstd
+[zenhash]: https://github.com/imazen/zenhash
 [zenresize]: https://github.com/imazen/zenresize
 [zenquant]: https://github.com/imazen/zenquant
 [zenblend]: https://github.com/imazen/zenblend
-[zenfilters]: https://github.com/imazen/zenfilters
+[zenfilters]: https://github.com/imazen/zenpipe
 [zensally]: https://github.com/imazen/zensally
 [zentone]: https://github.com/imazen/zentone
 [zenpixels]: https://github.com/imazen/zenpixels
 [zenpixels-convert]: https://github.com/imazen/zenpixels
 [linear-srgb]: https://github.com/imazen/linear-srgb
 [garb]: https://github.com/imazen/garb
+[zenyuv]: https://github.com/imazen/zenjpeg
+[lcms]: https://github.com/imazen/lcms
 [zenpipe]: https://github.com/imazen/zenpipe
 [zencodec]: https://github.com/imazen/zencodec
-[zencodecs]: https://github.com/imazen/zencodecs
-[zenlayout]: https://github.com/imazen/zenlayout
+[zencodecs]: https://github.com/imazen/zenpipe
+[zenlayout]: https://github.com/imazen/zenpipe
 [zennode]: https://github.com/imazen/zennode
 [zenwasm]: https://github.com/imazen/zenwasm
-[zentract]: https://github.com/imazen/zentract
 [zensim]: https://github.com/imazen/zensim
+[zensim-regress]: https://github.com/imazen/zensim
 [fast-ssim2]: https://github.com/imazen/fast-ssim2
 [butteraugli]: https://github.com/imazen/butteraugli
-[zenmetrics]: https://github.com/imazen/zenmetrics
-[resamplescope-rs]: https://github.com/imazen/resamplescope-rs
 [zenanalyze]: https://github.com/imazen/zenanalyze
 [zenpredict]: https://github.com/imazen/zenanalyze
 [zenpicker]: https://github.com/imazen/zenanalyze
-[zenbench]: https://github.com/imazen/zenbench
+[zenanalyze-api]: https://github.com/imazen/zenanalyze
+[imazen-26]: https://github.com/imazen/imazen-26
 [archmage]: https://github.com/imazen/archmage
 [magemath]: https://github.com/imazen/archmage/tree/main/magemath
 [enough]: https://github.com/imazen/enough
+[how-far]: https://github.com/imazen/how-far
+[how-far-really]: https://github.com/imazen/how-far
 [whereat]: https://github.com/lilith/whereat
+[zenbench]: https://github.com/imazen/zenbench
+[winarm-cpufeatures]: https://github.com/imazen/winarm-cpufeatures
 [cargo-copter]: https://github.com/imazen/cargo-copter
+[cargo-read]: https://github.com/imazen/cargo-read
 [Imageflow]: https://github.com/imazen/imageflow
 [Imageflow Server]: https://github.com/imazen/imageflow-dotnet-server
 [ImageResizer]: https://github.com/imazen/resizer

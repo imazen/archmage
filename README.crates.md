@@ -278,7 +278,13 @@ lists every `unsafe` in both crates.
 ## Limits
 
 - There is no SVE tier: stable Rust has no SVE intrinsics yet. Targets other
-  than x86-64, AArch64 and WASM, including 32-bit x86, run the scalar fallback.
+  than little-endian x86-64 with SSE2, little-endian AArch64, and WASM SIMD128
+  — including 32-bit x86, soft-float x86-64, and big-endian AArch64
+  (`aarch64_be`) — run the scalar fallback.
+- `#[attune(dispatch)]` emits V3, NEON, WASM SIMD128, and scalar by default
+  (opting into AVX-512 explicitly via `+v4(cfg(avx512))`); the legacy
+  `#[autoversion]` attribute keeps its default ungated `v4` tier for backwards
+  compatibility.
 - Safe Rust calls into `#[target_feature]` helpers (`#[attune(v3)]`) inline with zero wrapper overhead inside a matching tier context.
 - Dispatching or crossing a proof wrapper once per loop iteration is slow. On two small
   kernels a proof-wrapper boundary (`#[attune(wrap)]` / `_<tier>_t`) per iteration measured 4.1× and 6.2× slower than one call around the whole loop

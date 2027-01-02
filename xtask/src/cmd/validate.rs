@@ -12,9 +12,10 @@ use crate::{registry, soundness};
 // Magetypes Validation
 // ============================================================================
 //
-// Intrinsic-vs-token verification lives in `soundness.rs` (structure-aware
-// scanner over impl-for-token blocks, #[target_feature] fns, and token-typed
-// parameters). The former registry-file-mapping-driven validators were removed
+// Intrinsic-vs-token verification is enforced directly by `rustc` (`#![deny(unsafe_code)]`
+// + `#[attune]`/`#[arcane]`), paired with structural and AST soundness guards in
+// `soundness.rs` (storage gather/scatter, `from_context()`, SAFETY comments, and
+// token-fabrication bans). The former registry-file-mapping CSV validators were removed
 // after the impls refactor emptied their file list, making them pass vacuously.
 
 // ============================================================================

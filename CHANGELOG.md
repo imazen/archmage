@@ -2,11 +2,6 @@
 
 [![commits since latest release](https://img.shields.io/github/commits-since/imazen/archmage/latest?style=flat-square)](https://github.com/imazen/archmage/releases)
 
-Stable `0.9.31` includes both published betas and the follow-up fixes below.
-The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
-`0.9.31-beta.2` entries changes since `0.9.31-beta.1`. The earlier
-`0.9.31-beta` version was prepared but never published.
-
 ## archmage
 
 ### [Unreleased]
@@ -24,18 +19,20 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 - Use `Token::from_context()` (or `SimdToken::summon()` for runtime detection) instead of `forge_token_dangerously()` — remove `forge_token_dangerously()` across all concrete, stub, and scalar tokens (deprecated since 0.9.29).
 - Planned 0.10: add "adx" and "sha" target features to `X64V3GfniCryptoToken`, `X64V4xToken`, and `Avx512Fp16Token` to match real shipping CPUs at those tiers (Alder Lake+, Ice Lake+, Sapphire Rapids+, Zen 4+); deferred from 0.9.x because adding required `#[target_feature]` gates breaks semver on existing `from_context` and `magetypes` `from_raw` signatures (#174).
 
-### [0.9.34-beta.1] - 2026-12-03
+### [0.9.34-beta.1] - 2027-01-02
 
 #### Fixed
 
-- Disable AArch64 NEON token selection (`NeonToken`, `NeonAesToken`, `NeonSha3Token`, `NeonCrcToken`, `Arm64V2Token`, `Arm64V3Token`) on big-endian AArch64 (`aarch64_be`, `target_endian = "big"`): `summon()` returns `None` and `compiled_with()` returns `Some(false)`, while token definitions stay available under `target_arch = "aarch64"` so existing downstream callers continue to compile without source breakage. Little-endian AArch64 is unchanged (#257).
+- Disable AArch64 NEON token selection (`NeonToken`, `NeonAesToken`, `NeonSha3Token`, `NeonCrcToken`, `Arm64V2Token`, `Arm64V3Token`) on big-endian AArch64 (`aarch64_be`, `target_endian = "big"`): `summon()` returns `None`, `compiled_with()` returns `Some(false)`, `dangerously_disable_token_process_wide()` and `manually_disabled()` return `Err(CompileTimeGuaranteedError)`, and `dangerously_disable_tokens_except_wasm()` / `for_each_token_permutation()` skip NEON tokens while token definitions stay available under `target_arch = "aarch64"` so existing downstream callers continue to compile without source breakage. Little-endian AArch64 is unchanged (#257, #258).
 - Preserve token-testing lock ownership after a recursive `lock_token_testing()` refusal and restore token availability cleanly when a `for_each_token_permutation()` callback panics (#246, #238).
+- Fold `summon()` directly to `None` (and omit `*_detect()` and cache reads) on `no_std` x86 and non-Windows / non-Apple-M1-baseline `no_std` AArch64 builds when compile-time target features are absent, and mark `X64V1Token::summon()` / `Wasm128*Token::summon()` `#[inline(always)]`, so linkers dead-strip unreachable SIMD kernels and cache/detector statics cleanly (#252).
 
 #### Changed
 
 - Pin matching `archmage-macros = "=0.9.34-beta.1"`.
-- Derive `testing` token-slot descendant tables directly from the `token-registry.toml` DAG and single-source cached native `summon()` / cold-detect templates (#227, #231).
-- Document `IntoConcreteToken::try_v3` alongside `.v3()` and `as_x64v3()` in the crate overview (#244).
+- Derive `testing` token-slot descendant tables directly from the `token-registry.toml` DAG and single-source cached native `summon()` / cold-detect templates (#227, #231). Under `testable_dispatch`, `X64V3VnniToken` sits at its generated DAG slot in `for_each_token_permutation()` (same permutation set, shifted slot order).
+- Remove orphaned AGPL-headed `src/dequant.rs` from the repository and published `archmage` tarball (`f9842f1b`).
+- Refresh the crates.io package description and overview lead, and document `IntoConcreteToken::try_v3` alongside `.v3()` and `as_x64v3()` (#244, `d831328e`).
 
 ### [0.9.33] - 2026-11-22
 
@@ -61,6 +58,11 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 - Pin matching `archmage-macros = "=0.9.32"` (294ebd26).
 
 ### [0.9.31] - 2026-11-07
+
+Stable `0.9.31` includes both published betas and the follow-up fixes below.
+The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
+`0.9.31-beta.2` entries cover changes since `0.9.31-beta.1`. The earlier
+`0.9.31-beta` version was prepared but never published.
 
 #### Changed
 
@@ -119,15 +121,16 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 - Require explicit `scalar` or `default` in `incant!` tier lists (currently auto-appended with a deprecation warning).
 - Require explicit `tier(cfg(feature))` syntax — remove implicit `cfg_feature` auto-gating on `v4`/`v4x` in legacy macros.
 
-### [0.9.34-beta.1] - 2026-12-03
+### [0.9.34-beta.1] - 2027-01-02
 
 #### Added
 
-- Specialize `#[attune(..., define(f32x8, ...))]` vector type aliases in function signatures (`_*`, `_*_t`, and single-tier direct bodies) as well as function bodies, with a clear diagnostic if a tier-specific `define(...)` type is placed on a `dispatch` signature.
+- Specialize `#[attune(..., define(f32x8, ...))]` vector type aliases in function signatures (`_*`, `_*_t`, and single-tier direct bodies, including associated-type constraints and bounds) as well as function bodies, with a clear compile error if a tier-specific `define(...)` type is placed on a `dispatch` signature. **Behavior note:** bare names listed in `define(...)` are now rejected in `dispatch` signatures and rewritten in `_*`/`_*_t` signatures; callers with an outer type alias sharing the same name in a `dispatch` signature must qualify it (e.g. `crate::f32x8`) (#252).
 
 #### Fixed
 
-- Gate AArch64 NEON dispatch arms in `incant!`, `attuned!`, `reattune!`, `#[autoversion]`, and `#[attune(dispatch)]` (including nested dispatch inside NEON variants when a scalar/default fallback is present) on `all(target_arch = "aarch64", target_endian = "little")` so `aarch64_be` routes directly to scalar without referencing LE-only NEON callees. Variant definitions remain under `target_arch = "aarch64"` for backwards compatibility, and `#[attune(make(...))]` allows `dead_code` on `target_endian = "big"` only so private NEON variants compile warning-free on `aarch64_be`. Little-endian AArch64 is unchanged (#257).
+- Gate hidden dispatch-only SIMD variants (`#[attune(dispatch)]` without exported `_*`/`_*_t` outputs and `#[autoversion]` SIMD variants) and AArch64/WASM dispatch arms (`incant!`, `attuned!`, `reattune!`, `#[autoversion]`, `#[attune(dispatch)]`, and runtime upgrade `summon()` arms) on `all(target_arch = "aarch64", target_endian = "little")` and `all(target_arch = "wasm32", target_feature = "simd128")` / `relaxed-simd`. On `aarch64_be`, top-level dispatch routes directly to scalar while exposed NEON bodies stay type-consistent when calling nested token-bearing helpers; on baseline `wasm32`, debug and release builds emit zero `v128` instructions. Public/explicit `_*` and `_*_t` variant definitions remain under `target_arch = "aarch64"` / `target_arch = "wasm32"` for backwards compatibility, with `dead_code` allowed only on `target_endian = "big"` for private `make(...)` NEON variants (#257, #258, #252).
+- Restore public rustdoc comments on `pub fn incant` (#252).
 - Guard the missing-`archmage/avx512` `import_intrinsics` compile error behind the caller's own `#[cfg(...)]` when `cfg(avx512)` (or another `cfg(feature)`) is specified on `#[attune(wrap, cfg(avx512), import_intrinsics)]` or `#[attune(v4, cfg(avx512), import_intrinsics)]`, removing the need for duplicate outer `#[cfg(...)]` attributes while still erroring if the caller enables their feature without forwarding `archmage/avx512`.
 - Reject receiver-only `_self = Type` proof discovery on explicitly typed receivers (`self: &Type`, `self: Box<Type>`, etc.) so an unrelated receiver type cannot enter a native `#[target_feature]` body without holding the declared proof token (#211).
 - Check callee shadowing against the emitted `format_ident!` callee identifier (stripping `r#` on raw-ident function names such as `fn r#move`) instead of a `format!`-rendered string, and handle raw-ident proof parameter names cleanly (#211, #238).
@@ -160,6 +163,11 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 - Skip provably no-op attribute, `Self`-value, and turbofish rewrites during macro expansion (a504ffb9).
 
 ### [0.9.31] - 2026-11-07
+
+Stable `0.9.31` includes both published betas and the follow-up fixes below.
+The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
+`0.9.31-beta.2` entries cover changes since `0.9.31-beta.1`. The earlier
+`0.9.31-beta` version was prepared but never published.
 
 #### Changed
 
@@ -233,16 +241,21 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 
 - None currently queued.
 
-### [0.1.2-beta.1] - 2026-12-03
+### [0.1.2-beta.1] - 2027-01-02
 
 #### Fixed
 
-- Use token-backed hardware FMA (`f64x2::mul_add_relaxed`) in `std` `Highp` `powf` scalar and slice-tail paths instead of `f64::mul_add`, remove the broken `in_context` bypass that skipped `#[attune(wrap)]` for plain baseline x86_64 callers holding a token, and replace `FnMut::call_mut` in `eval_slice_loop` with a zero-overhead `HighpChunk` trait (`5.7×–14.7×` faster AVX-512 `Highp` `powf` slices and scalar tails on Zen 5, `0` `libm::fma`/`call_mut`/`___simd_inner_*` calls) (#243, #249).
+- Use token-backed hardware FMA (`f64x2::mul_add_relaxed`) in `std` `Highp` `powf` SIMD scalar and slice-tail paths instead of `f64::mul_add`, remove the broken `in_context` bypass that skipped `#[attune(wrap)]` for plain baseline x86_64 callers holding a token, and replace `FnMut::call_mut` in `eval_slice_loop` with a zero-overhead `HighpChunk` trait (`5.7×–14.7×` faster AVX-512 `Highp` `powf` slices and scalar tails on Zen 5, `0` `libm::fma`/`call_mut`/`___simd_inner_*` calls on hardware SIMD paths; non-SIMD `Plan::Software` / `Plan::Std` scalar fallback may still use `f64::mul_add`) (#243, #249).
+- Eliminate linker dead-stripping leaks across baseline WASM, strict/relaxed WASM, x86-64 `avx512`, and macOS Apple Silicon (#252):
+  - Split wide vs narrow `reattune` in `plan.rs` so narrow `Execution::Upgrade` calls (e.g. `try_exp(x)`) with `avx512` enabled do not pull `x64_v4_detect` or `X64_V4_CACHE`.
+  - Split `Highp` `powf` slice error refinement (`refine_highp_chunk_const::<ELIDE, ALGEBRAIC>`) and replace slice indexing with `src.get(base..)` so checked `Highp` slices do not pull dead software-FMA, algebraic, or panic formatting (`core::fmt`, `slice_index_fail`) code.
+  - Route strict `wasm32 +simd128` scalar `run1` calls (`try_exp`, `try_ln`, `try_powf`, `try_cbrt`) to 1-lane scalar matching `run_slice` instead of 4-lane `v128` software FMA.
+  - Gate internal `wasm128` kernels, `wasm_fma`, and `Plan::Wasm` on `all(target_arch = "wasm32", target_feature = "simd128")` so baseline `wasm32` `libmagemath.rlib` carries zero `+simd128` `target_features` entries and passes `wasm-tools validate --features=-simd` in both debug and release builds.
 
 #### Changed
 
-- Require matching `archmage = "0.9.34-beta.1"` and `magetypes = "0.9.34-beta.1"`.
-- Cut LLVM IR fan-out across all five families (`powf`, `expf`, `logf`, `log1pf`, `cbrtf`) with zero public API changes: remove separate `Plan::V4x` / `_v4x_t` kernels (`X64V4xToken` dispatches through `Plan::V4`), route narrow 4/8-lane `V4` calls through `V3`, prune unreachable tiers/backends/ops via `const fn plan::token_tier<T>()` and `if const`, and add single-lane `v3_scalar`/`neon_scalar`/`wasm_scalar` `Highp` paths. Reduces `magemath --lib --release` IR by `38.8%` (`58,855 → 36,012` lines), budget-consumer `magemath` IR by `65.4%` (`345,313 → 119,427`), `release-consumer` symbols by `60.7%` (`262 → 103`) and compile time by `25.7%`, and `debug-unit-tests` peak RSS by `35.8%` (`738.4 → 474.2 MiB`), while keeping AVX-512 codegen instruction-identical across `powf`/`expf`/`logf`/`log1pf`/`cbrtf_lowp` (`cbrtf_midp` `v4x` slice `+3.2%–+3.7%` from using AVX512-BW `vpmaddwd+vpaddd` instead of AVX512-VNNI `vpdpwssd`) (#245, #250).
+- Require minimum compatible `archmage = "0.9.34-beta.1"` and `magetypes = "0.9.34-beta.1"`.
+- Cut LLVM IR fan-out across all five families (`powf`, `expf`, `logf`, `log1pf`, `cbrtf`) with zero public API changes: remove separate `Plan::V4x` / `_v4x_t` kernels (`X64V4xToken` dispatches through `Plan::V4`), route narrow 4/8-lane `V4` calls through `V3` (while `Highp` f64 uses `V4` at `N >= 8`), prune unreachable tiers/backends/ops via `const fn plan::token_tier<T>()` and `if const`, and add single-lane `native_scalar_v3_t` / `native_scalar_neon_t` / `native_scalar_wasm128_t` `Highp` paths. Under Rust 1.100.1 (#250), reduces `magemath --lib --release` IR by `38.8%` (`58,855 → 36,012` lines), budget-consumer `magemath` IR by `65.4%` (`345,313 → 119,427`), `release-consumer` symbols by `60.7%` (`262 → 103`) and compile time by `25.7%`, and `debug-unit-tests` peak RSS by `35.8%` (`738.4 → 474.2 MiB`), with zero instruction regressions across `powf`/`expf`/`logf`/`log1pf`/`cbrtf_lowp` in the 41-case Ryzen 9 9950X3D comparison (#251; `cbrtf_midp` `v4x` slice `+3.2%–+3.7%` from using AVX512-BW `vpmaddwd+vpaddd` instead of AVX512-VNNI `vpdpwssd`) (#245, #250, #251).
 - Unify internal dispatch `Plan`, migrate internal macros to `#[attune]`, replace nested graph macros with generic Rust functions, share option-word enum codecs and BF16 range decoding, and remove dead WASM FMA helpers (#212, #213, #223, #226).
 
 ### [0.1.1] - 2026-11-22
@@ -290,16 +303,18 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 - Remove the six no-op `*_midp_precise` aliases (`exp2`/`exp`/`ln`/`log2`/`log10`/`pow` — use `*_midp`, or `magemath` `.admit_subnormals()`); `cbrt_midp_precise` stays because it performs real denormal and range rescaling.
 - Planned magetypes 0.10: switch polyfilled wide float `reduce_add` (`X64V3Token` `f32x16`/`f64x8`, `NeonToken` `f32x16`/`f64x8`, and `Wasm128Token` `f64x4`/`f32x16`/`f64x8`) from per-chunk horizontal reductions plus scalar addition to lane-wise vector folding (`sub_reduce_tree!`, performing one horizontal reduction instead of 2 or 4, matching native AVX-512 and NEON/WASM `f32x8`). Deferred from 0.9.x because changing float association alters rounding near cancellation (e.g. `[1e20, 1.0, ..., -1e20]`) and can overflow opposite-sign extreme pairs across sub-vectors (`[MAX, -MAX, ..., MAX, -MAX]` → `+inf + -inf = NaN`).
 
-### [0.9.34-beta.1] - 2026-12-03
+### [0.9.34-beta.1] - 2027-01-02
 
 #### Fixed
 
-- Use `vpminnmq_f64` / `vpmaxnmq_f64` for NEON `f64x2` `reduce_min` and `reduce_max` so NaN lanes propagate consistently with IEEE `minNum`/`maxNum` semantics (#239).
+- Use `vpminnmq_f64` / `vpmaxnmq_f64` for NEON `f64x2` `reduce_min` and `reduce_max` so a quiet NaN paired with a finite lane drops the NaN and returns the numeric lane (matching IEEE `minNum`/`maxNum`, Rust `f64::min`/`f64::max`, and NEON `f32x4`), while a signaling NaN quiets and propagates (#239).
+- Call 1-element scalar f16 helpers directly for `<4`-element tails in hardware `neon_f16_*_hw` and `f16c_*_v3` paths instead of linking the full software slice loop (#252).
 
 #### Changed
 
-- Require matching `archmage = "0.9.34-beta.1"`.
+- Require minimum compatible `archmage = "0.9.34-beta.1"`.
 - Replace generated W512 and NEON/WASM W256 polyfills with hand-written `polyfill.rs`, strip redundant `#[attune]` boundaries on polyfilled ops, migrate internal `#[arcane]` boundaries to `#[attune(wrap)]`, gate `w512` impls at module declaration, and finish uniform `from_fn` cleanup in `scalar.rs` (#215, #218, #219, #220, #221, #228).
+- **Behavior note (polyfilled wide float `reduce_min`/`reduce_max`):** polyfilled wide float extrema (`X64V3Token` `f32x16`/`f64x8`, `NeonToken` `f32x8`/`f64x4`/`f32x16`/`f64x8`, and `Wasm128Token` `f32x8`/`f64x4`/`f32x16`/`f64x8`) now fold sub-vectors lane-wise before a single horizontal reduction instead of reducing each sub-vector and combining scalars. On NEON and WASM cross-sub-vector folds, this prefers numbers over quiet NaNs (and orders `-0.0 < +0.0` across sub-vectors, while WASM's final 128-bit horizontal reduction still follows `f32::min`/`f64::min` operand order on equal `±0.0` ties); on x86 V3 `f32x16`/`f64x8`, lane-wise `min`/`max` folding before `_mm_min_ps`/`_mm_min_pd` can change quiet-NaN or `±0.0` tie results compared to `0.9.33`.
 
 ### [0.9.33] - 2026-11-22
 
@@ -361,6 +376,11 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 - Clarify positive-normal domain documentation on `rcp_approx_portable` and `rsqrt_approx_portable` and unconditional zero masking in `pow_lowp`. Flat `magetypes` transcendental approximations keep their arithmetic and are not deprecated (41913c59).
 
 ### [0.9.31] - 2026-11-07
+
+Stable `0.9.31` includes both published betas and the follow-up fixes below.
+The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
+`0.9.31-beta.2` entries cover changes since `0.9.31-beta.1`. The earlier
+`0.9.31-beta` version was prepared but never published.
 
 #### Changed
 
@@ -450,16 +470,19 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 
 (none)
 
-### [0.9.34-beta.1] - 2026-12-03
+### [0.9.34-beta.1] - 2027-01-02
 
 #### Added
 
 - Add `--std-highp-fma` CI codegen witness in `xtask/magemath_codegen.py` and `.github/workflows/ci.yml` enforcing inline hardware FMA and zero `libm::fma`/`call_mut`/`___simd_inner_*` calls on `std` x86_64 `Highp` `powf` scalar and slice-tail entry points (#243, #249).
-- Complete systematic behavioral test coverage across `magetypes`, `magemath`, `archmage`, and `xtask`, tighten carelessly loose test expectations, and add `assets/icon.svg`, adaptive Viridian spec plate, green-only badges, and zero-noise QA (`codecov.yml` `comment: false`, `codeql.yml`, `scorecard.yml`) (#238, #240).
+- Expand behavioral and regression tests across `archmage`, `archmage-macros`, `magetypes`, `magemath`, and `xtask`, and tighten loose test assertions (#238, #240).
+- Add `assets/icon.svg`, adaptive Viridian spec plate, green-only badges, and zero-noise QA (`codecov.yml` `comment: false`, `codeql.yml`, `scorecard.yml`) (#247).
+- Add `aarch64-be` cross-compilation CI job (`aarch64_be-unknown-linux-gnu`) verifying big-endian scalar routing (#258).
 
 #### Changed
 
-- Split `xtask/src/main.rs` into focused command modules, retire the legacy CSV intrinsic regex scanner in favor of `rustc` + targeted AST soundness guards, and unify backend trait and scalar/NEON/WASM/x86 emitter code generation (#214, #216, #217, #229, #232–#237).
+- Refresh stdarch intrinsics metadata for Rust `1.100.1` (#242) and Rust `1.101.0` (#255).
+- Split `xtask/src/main.rs` into focused command modules, retire the legacy CSV intrinsic regex scanner in favor of `rustc` + targeted AST soundness guards, remove obsolete `just parity` / `xtask parity` (`f9842f1b`), and unify backend trait and scalar/NEON/WASM/x86 emitter code generation (#214, #216, #217, #229, #232–#237).
 - Teach `xtask generate` (`strip_readme_for_crates`) to strip inline H1 badges and `<!-- crates.io:skip-start -->`..`<!-- crates.io:skip-end -->` blocks when rendering `README.crates.md`.
 - Update package and documentation install examples to `0.9.34-beta.1` / `magemath 0.1.2-beta.1`.
 
@@ -495,6 +518,11 @@ The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
 - Update package and documentation install examples to `0.9.32` and add Cargo `1.100.0` build-dir support across CI and verification harnesses.
 
 ### [0.9.31] - 2026-11-07
+
+Stable `0.9.31` includes both published betas and the follow-up fixes below.
+The `0.9.31-beta.1` entries cover changes since `0.9.30`, and the
+`0.9.31-beta.2` entries cover changes since `0.9.31-beta.1`. The earlier
+`0.9.31-beta` version was prepared but never published.
 
 #### Changed
 
