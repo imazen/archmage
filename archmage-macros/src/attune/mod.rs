@@ -95,7 +95,15 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
                 "direct target features cannot be placed on a safe trait method; move this kernel outside of the impl, or use attune(wrap) with a proof parameter",
             ));
         }
-        direct(input, tier, &args, None, args.options.body_inline, false)
+        direct(
+            input,
+            tier,
+            &args,
+            None,
+            args.options.body_inline,
+            false,
+            false,
+        )
     }
 }
 
@@ -123,7 +131,8 @@ fn direct(
     args: &Args,
     gate: Option<&str>,
     inline: Option<Inline>,
-    be_allow_dead_code: bool,
+    allow_unavailable_dead_code: bool,
+    dispatch_only: bool,
 ) -> syn::Result<TokenStream> {
     let token = crate::generated::tier_to_canonical_token(tier.name).expect("registered tier");
     let context =
@@ -151,6 +160,7 @@ fn direct(
         cfg_feature: gate
             .map(str::to_string)
             .or_else(|| args.options.imports.cfg_feature.clone()),
+        dispatch_only,
     };
     // Signature proof discovery must see each family's concrete parameter;
     // body Token markers remain intact until contextual calls are rewritten.
@@ -174,8 +184,12 @@ fn direct(
         );
     }
     let function = match crate::engine::feature::emit(input, &options, inline, true, context) {
-        Ok(function) if be_allow_dead_code => {
-            quote!(#[cfg_attr(target_endian = "big", allow(dead_code))] #function)
+        Ok(function) if allow_unavailable_dead_code => {
+            let allow = crate::common::dispatch_unavailable_allow_dead_code(
+                tier.target_arch,
+                Some(tier.name),
+            );
+            quote!(#allow #function)
         }
         Ok(function) | Err(function) => function,
     };
@@ -327,16 +341,17 @@ fn family(mut input: LightFn, args: Args) -> syn::Result<TokenStream> {
         };
         let mut body = input.clone();
         body.sig.ident = direct_name.clone();
+        let dispatch_only = direct_selection.is_none() && proof_selection.is_none();
         // No lint levels here: this function holds the author's body, and an
         // allow would also cover items nested in it. Unused wildcard bodies are
         // not reported anyway: the proof wrappers that call them allow
         // dead_code (they hold no author code), which keeps their callees live.
-        // Exception: a direct-only aarch64 variant (no proof wrapper and no
-        // dispatcher) becomes unreachable on big-endian aarch64_be once
-        // nested dispatch routes to scalar, so allow dead_code on BE only.
-        let be_allow_dead_code = tier.target_arch == Some("aarch64")
-            && proof_selection.is_none()
-            && args.dispatcher.is_none();
+        // Exception: an explicitly requested direct-only aarch64/wasm32 variant
+        // (no proof wrapper and no dispatcher) becomes unreachable on sub-targets
+        // where dispatch skips it (aarch64_be, baseline wasm32 without +simd128),
+        // so allow dead_code on those sub-targets only.
+        let allow_unavailable_dead_code =
+            !dispatch_only && proof_selection.is_none() && args.dispatcher.is_none();
         // Direct outputs use their visibility override; hidden implementations
         // retain the source operation's policy before becoming private. Wrapper
         // visibility and inline overrides apply independently to wrappers.
@@ -358,7 +373,8 @@ fn family(mut input: LightFn, args: Args) -> syn::Result<TokenStream> {
             &args,
             gate,
             body_inline,
-            be_allow_dead_code,
+            allow_unavailable_dead_code,
+            dispatch_only,
         )?);
         if proof_selection.is_some() || args.dispatcher.is_some() {
             let proof_name = if proof_selection.is_some() {
@@ -382,7 +398,7 @@ fn family(mut input: LightFn, args: Args) -> syn::Result<TokenStream> {
                 args.options.in_impl,
                 Some(quote!(__attune_proof)),
             );
-            let guard = crate::common::dispatch_guard(tier.target_arch, gate);
+            let guard = crate::common::dispatch_guard(tier.target_arch, Some(tier.name), gate);
             dispatch_arms.push(if tier.name == "scalar" {
                 let invocation = forward(&forward_sig, &proof_name, args.options.in_impl, Some(quote!(::archmage::ScalarToken)));
                 quote!(#guard { break '__attune_dispatch #invocation; })
@@ -445,6 +461,7 @@ fn proof_entry(
     gate: Option<&str>,
     args: &Args,
 ) -> syn::Result<TokenStream> {
+    let dispatch_only = selection.is_none();
     let mut sig = input.sig.clone();
     crate::common::rename_underscore_params(&mut sig);
     let invocation = forward(&sig, direct_name, args.options.in_impl, None);
@@ -489,8 +506,9 @@ fn proof_entry(
         (false, true) => quote!(#[allow(dead_code)]),
         (false, false) => TokenStream::new(),
     };
-    let be_allow_dead_code = (!is_wildcard && tier.target_arch == Some("aarch64"))
-        .then(|| quote!(#[cfg_attr(target_endian = "big", allow(dead_code))]));
+    let unavailable_allow_dead_code = (!is_wildcard && !dispatch_only).then(|| {
+        crate::common::dispatch_unavailable_allow_dead_code(tier.target_arch, Some(tier.name))
+    });
     let body = if tier.name == "scalar" || tier.target_arch == Some("wasm32") {
         invocation
     } else {
@@ -499,16 +517,18 @@ fn proof_entry(
         crate::engine::boundary::proof_call(invocation)
     };
     let body = braced_body(&input.brace_token, body);
-    let guard = gen_cfg_guard(
-        tier.target_arch,
-        gate.or(args.options.imports.cfg_feature.as_deref()),
-    );
+    let effective_gate = gate.or(args.options.imports.cfg_feature.as_deref());
+    let guard = if dispatch_only {
+        crate::common::dispatch_guard(tier.target_arch, Some(tier.name), effective_gate)
+    } else {
+        gen_cfg_guard(tier.target_arch, effective_gate)
+    };
     Ok(quote! {
         #guard
         #(#kept_attrs)*
         #inline_tokens
         #allow_tokens
-        #be_allow_dead_code
+        #unavailable_allow_dead_code
         #vis_ref #sig #body
     })
 }
@@ -586,6 +606,46 @@ fn find_define_in_bound(
     None
 }
 
+fn find_define_in_angle_args(
+    ab: &syn::AngleBracketedGenericArguments,
+    defines: &[syn::Ident],
+    shadowed: &[&syn::Ident],
+) -> Option<proc_macro2::Span> {
+    for arg in &ab.args {
+        match arg {
+            syn::GenericArgument::Type(ty) => {
+                if let Some(span) = find_define_in_type(ty, defines, shadowed) {
+                    return Some(span);
+                }
+            }
+            syn::GenericArgument::AssocType(assoc) => {
+                if let Some(generics) = &assoc.generics
+                    && let Some(span) = find_define_in_angle_args(generics, defines, shadowed)
+                {
+                    return Some(span);
+                }
+                if let Some(span) = find_define_in_type(&assoc.ty, defines, shadowed) {
+                    return Some(span);
+                }
+            }
+            syn::GenericArgument::Constraint(constraint) => {
+                if let Some(generics) = &constraint.generics
+                    && let Some(span) = find_define_in_angle_args(generics, defines, shadowed)
+                {
+                    return Some(span);
+                }
+                for bound in &constraint.bounds {
+                    if let Some(span) = find_define_in_bound(bound, defines, shadowed) {
+                        return Some(span);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn find_define_in_path_args(
     path: &syn::Path,
     defines: &[syn::Ident],
@@ -595,20 +655,8 @@ fn find_define_in_path_args(
         match &seg.arguments {
             syn::PathArguments::None => {}
             syn::PathArguments::AngleBracketed(ab) => {
-                for arg in &ab.args {
-                    match arg {
-                        syn::GenericArgument::Type(ty) => {
-                            if let Some(span) = find_define_in_type(ty, defines, shadowed) {
-                                return Some(span);
-                            }
-                        }
-                        syn::GenericArgument::AssocType(assoc) => {
-                            if let Some(span) = find_define_in_type(&assoc.ty, defines, shadowed) {
-                                return Some(span);
-                            }
-                        }
-                        _ => {}
-                    }
+                if let Some(span) = find_define_in_angle_args(ab, defines, shadowed) {
+                    return Some(span);
                 }
             }
             syn::PathArguments::Parenthesized(p) => {
@@ -730,6 +778,36 @@ fn specialize_defines_in_bound(
     }
 }
 
+fn specialize_defines_in_angle_args(
+    ab: &mut syn::AngleBracketedGenericArguments,
+    defines: &[syn::Ident],
+    shadowed: &[syn::Ident],
+    token: &TokenStream,
+) {
+    for arg in &mut ab.args {
+        match arg {
+            syn::GenericArgument::Type(ty) => {
+                specialize_defines_in_type(ty, defines, shadowed, token);
+            }
+            syn::GenericArgument::AssocType(assoc) => {
+                if let Some(generics) = &mut assoc.generics {
+                    specialize_defines_in_angle_args(generics, defines, shadowed, token);
+                }
+                specialize_defines_in_type(&mut assoc.ty, defines, shadowed, token);
+            }
+            syn::GenericArgument::Constraint(constraint) => {
+                if let Some(generics) = &mut constraint.generics {
+                    specialize_defines_in_angle_args(generics, defines, shadowed, token);
+                }
+                for bound in &mut constraint.bounds {
+                    specialize_defines_in_bound(bound, defines, shadowed, token);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn specialize_defines_in_path_args(
     path: &mut syn::Path,
     defines: &[syn::Ident],
@@ -740,17 +818,7 @@ fn specialize_defines_in_path_args(
         match &mut seg.arguments {
             syn::PathArguments::None => {}
             syn::PathArguments::AngleBracketed(ab) => {
-                for arg in &mut ab.args {
-                    match arg {
-                        syn::GenericArgument::Type(ty) => {
-                            specialize_defines_in_type(ty, defines, shadowed, token);
-                        }
-                        syn::GenericArgument::AssocType(assoc) => {
-                            specialize_defines_in_type(&mut assoc.ty, defines, shadowed, token);
-                        }
-                        _ => {}
-                    }
-                }
+                specialize_defines_in_angle_args(ab, defines, shadowed, token);
             }
             syn::PathArguments::Parenthesized(p) => {
                 for arg in &mut p.inputs {

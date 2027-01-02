@@ -1511,22 +1511,31 @@ fn aarch64_nested_dispatch_and_attune_dead_code_are_be_safe() {
         );
     }
 
-    // Nested incant! / attuned! inside NEON variants guard the NEON callee on
-    // target_endian = "little" when a scalar fallback exists.
+    // Hidden dispatch-only NEON variants in #[autoversion] and #[attune(dispatch)]
+    // are gated on `all(target_arch = "aarch64", target_endian = "little")` so
+    // aarch64_be omits unreachable NEON bodies completely (preventing both E0425
+    // on LE-only callees and E0308 on token-typed vectors like f32x8<Token>).
+    let le_arm = quote!(all(target_arch = "aarch64", target_endian = "little")).to_string();
+    let wasm_simd = quote!(all(target_arch = "wasm32", target_feature = "simd128")).to_string();
+
     let nested_autoversion = expand(
         "autoversion",
-        quote!(neon),
+        quote!(neon, wasm128),
         quote!(
             fn outer(x: f32) -> f32 {
-                incant!(leaf(x), [neon, scalar])
+                incant!(leaf(x), [neon, wasm128, scalar])
             }
         ),
     )
     .unwrap()
     .to_string();
     assert!(
-        nested_autoversion.contains(&le_only) && nested_autoversion.contains("leaf_scalar"),
-        "nested autoversion incant! did not guard BE fallback:\n{nested_autoversion}"
+        nested_autoversion.matches(&le_arm).count() >= 3,
+        "autoversion hidden NEON sibling/wrapper + dispatch arm must require target_endian = little:\n{nested_autoversion}"
+    );
+    assert!(
+        nested_autoversion.matches(&wasm_simd).count() >= 2,
+        "autoversion hidden WASM128 variant + dispatch arm must require target_feature = simd128:\n{nested_autoversion}"
     );
 
     let nested_attune = expand(
@@ -1534,6 +1543,30 @@ fn aarch64_nested_dispatch_and_attune_dead_code_are_be_safe() {
         quote!(dispatch),
         quote!(
             fn outer(x: f32) -> f32 {
+                attuned!(leaf(x), [_neon, _wasm128, _scalar])
+            }
+        ),
+    )
+    .unwrap()
+    .to_string();
+    assert!(
+        nested_attune.matches(&le_arm).count() >= 3,
+        "attune(dispatch) hidden NEON body/wrapper + dispatch arm must require target_endian = little:\n{nested_attune}"
+    );
+    assert!(
+        nested_attune.matches(&wasm_simd).count() >= 3,
+        "attune(dispatch) hidden WASM128 body/wrapper + dispatch arm must require target_feature = simd128:\n{nested_attune}"
+    );
+
+    // Explicitly exposed NEON bodies preserve type-consistent direct NEON
+    // calls (never switching covered calls to scalar on BE, which would break
+    // token-typed vector arguments like f32x8<Token>).
+    let exposed_neon = expand(
+        "attune",
+        quote!(_ * _t),
+        quote!(
+            fn outer(token: Token, x: f32) -> f32 {
+                let _ = token;
                 attuned!(leaf(x), [_neon, _scalar])
             }
         ),
@@ -1541,8 +1574,8 @@ fn aarch64_nested_dispatch_and_attune_dead_code_are_be_safe() {
     .unwrap()
     .to_string();
     assert!(
-        nested_attune.contains(&le_only) && nested_attune.contains("leaf_scalar"),
-        "nested attune(dispatch) attuned! did not guard BE fallback:\n{nested_attune}"
+        exposed_neon.contains("leaf_neon") && !exposed_neon.contains(&le_only),
+        "exposed NEON family must keep direct NEON call without BE scalar substitution:\n{exposed_neon}"
     );
 
     // Without a scalar fallback, nested NEON-only calls keep direct expansion

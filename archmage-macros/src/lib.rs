@@ -323,8 +323,14 @@ pub fn magetypes(attr: TokenStream, item: TokenStream) -> TokenStream {
 // =============================================================================
 // incant! macro - dispatch to platform-specific variants
 // =============================================================================
-// incant! macro - dispatch to platform-specific variants
-// =============================================================================
+
+fn expand_legacy_dispatch(input: TokenStream) -> TokenStream {
+    if let Some(expanded) = expanded_passthrough(&input.clone().into()) {
+        return expanded.into();
+    }
+    let input = parse_macro_input!(input as IncantInput);
+    incant_impl(input).into()
+}
 
 /// **Superseded (queued for deprecation):** Use [`attuned!`] (or [`reattune!`] to re-probe stronger tiers at runtime) instead.
 ///
@@ -431,14 +437,6 @@ pub fn magetypes(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// - `_neon_crc` for `NeonCrcToken`
 /// - `_wasm128` for `Wasm128Token`
 /// - `_scalar` for `ScalarToken`
-fn expand_legacy_dispatch(input: TokenStream) -> TokenStream {
-    if let Some(expanded) = expanded_passthrough(&input.clone().into()) {
-        return expanded.into();
-    }
-    let input = parse_macro_input!(input as IncantInput);
-    incant_impl(input).into()
-}
-
 #[proc_macro]
 pub fn incant(input: TokenStream) -> TokenStream {
     expand_legacy_dispatch(input)

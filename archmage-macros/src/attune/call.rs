@@ -189,10 +189,6 @@ impl Call {
             .any(|arg| crate::common::is_bare_ident(arg, "Token"));
         let mut candidates: Vec<_> = self.selections.iter().collect();
         candidates.sort_by_key(|s| std::cmp::Reverse(s.tier.priority));
-        let has_be_fallback = caller.is_some_and(|c| c.target_arch == Some("aarch64"))
-            && candidates
-                .iter()
-                .any(|s| s.tier.name == "scalar" && s.gate.is_none());
         let mut branches = Vec::new();
         let mut guarantees = Vec::<TokenStream>::new();
         let mut unconditional = false;
@@ -215,7 +211,7 @@ impl Call {
                         // proof ambiguity in a call that uses another fallback.
                         // Like a call arm, the diagnostic also yields to an
                         // earlier guaranteed candidate whose cfg is enabled.
-                        let condition = selection_condition(caller, selection, has_be_fallback);
+                        let condition = selection_condition(caller, selection, false);
                         let guard = branch_guard(&condition, &guarantees);
                         branches.push(quote!(#guard { #diagnostic }));
                         continue;
@@ -274,7 +270,7 @@ impl Call {
             } else {
                 quote!(if let Some(#proof_ident) = <#token as ::archmage::SimdToken>::summon() { break #label #invocation; })
             };
-            let condition = selection_condition(caller, selection, has_be_fallback);
+            let condition = selection_condition(caller, selection, runtime);
             let guard = branch_guard(&condition, &guarantees);
             branches.push(quote!(#guard { #branch }));
             if guaranteed {
@@ -305,20 +301,33 @@ impl Call {
 fn selection_condition(
     caller: Option<Context<'_>>,
     selection: &Selection,
-    has_be_fallback: bool,
+    runtime: bool,
 ) -> Option<TokenStream> {
     let arch = if caller.is_some_and(|c| c.target_arch == selection.tier.target_arch) {
         None
     } else {
         selection.tier.target_arch
     };
-    if arch.is_none() && has_be_fallback && selection.tier.target_arch == Some("aarch64") {
-        return match selection.gate.as_deref() {
-            Some(feat) => Some(quote!(all(target_endian = "little", feature = #feat))),
-            None => Some(quote!(target_endian = "little")),
-        };
+    // Inside an already-exposed NEON/WASM feature body, covered direct calls
+    // must keep matching the enclosing Token type (never silently switch to
+    // scalar, which changes f32x8<Token> argument types and fails E0308).
+    // Runtime upgrade probes (summon/reattune) still skip sub-targets where
+    // selection is statically impossible (aarch64_be, non-relaxed wasm32).
+    if arch.is_none() && runtime {
+        if selection.tier.target_arch == Some("aarch64") {
+            return match selection.gate.as_deref() {
+                Some(feat) => Some(quote!(all(target_endian = "little", feature = #feat))),
+                None => Some(quote!(target_endian = "little")),
+            };
+        }
+        if selection.tier.name == "wasm128_relaxed" {
+            return match selection.gate.as_deref() {
+                Some(feat) => Some(quote!(all(target_feature = "relaxed-simd", feature = #feat))),
+                None => Some(quote!(target_feature = "relaxed-simd")),
+            };
+        }
     }
-    crate::common::dispatch_condition(arch, selection.gate.as_deref())
+    crate::common::dispatch_condition(arch, Some(selection.tier.name), selection.gate.as_deref())
 }
 
 fn branch_guard(condition: &Option<TokenStream>, guarantees: &[TokenStream]) -> TokenStream {

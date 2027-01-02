@@ -18,7 +18,7 @@ unsafe fn process(ptr: *const f32, len: usize) -> f32 {
             return unsafe { process_neon(__t, ptr, len) };
         }
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     {
         if let Some(__t) = archmage::Wasm128Token::summon() {
             return unsafe { process_wasm128(__t, ptr, len) };
@@ -82,7 +82,7 @@ unsafe fn process_v3(
     let _: () = <archmage::X64V3Token>::__ARCHMAGE_ASSERT_TIER_F38B284B;
     unsafe { __arcane_process_v3(__archmage_token, ptr, len) }
 }
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[doc(hidden)]
 #[target_feature(enable = "neon")]
 #[inline]
@@ -97,7 +97,7 @@ unsafe fn __arcane_process_neon(
     }
     s
 }
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[allow(dead_code)]
 #[inline(always)]
 unsafe fn process_neon(
@@ -108,7 +108,7 @@ unsafe fn process_neon(
     let _: () = <archmage::NeonToken>::__ARCHMAGE_ASSERT_TIER_72CB52B2;
     unsafe { __arcane_process_neon(__archmage_token, ptr, len) }
 }
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 #[target_feature(enable = "simd128")]
 #[inline]
 #[allow(dead_code)]

@@ -204,17 +204,33 @@ pub fn nested_incant_in_autoversion(v: f32) -> f32 {
     incant!(nested_leaf(v), [neon, scalar])
 }
 
+// Standard arch-gated NEON leaf for exposed NEON callers.
+#[cfg(target_arch = "aarch64")]
+#[archmage::arcane]
+fn compat_leaf_neon(_t: NeonToken, v: f32) -> f32 {
+    v + 10.0
+}
+
+fn compat_leaf_scalar(_t: ScalarToken, v: f32) -> f32 {
+    v + 0.5
+}
+
+pub fn call_compat_leaf(v: f32) -> f32 {
+    incant!(compat_leaf(v), [neon, scalar])
+}
+
 // Nested incant! inside #[arcane] with a non-underscore `token` binding and
-// LE-only callee must compile warning-free on aarch64_be (no E0425, no
-// unused_variables).
+// arch-gated NEON leaf compiles cleanly on aarch64_be.
 #[cfg(target_arch = "aarch64")]
 #[archmage::arcane]
 fn nested_incant_in_arcane_neon(token: NeonToken, v: f32) -> f32 {
-    incant!(nested_leaf(v), [neon, scalar])
+    incant!(compat_leaf(v), [neon, scalar])
 }
 
 // Private #[attune(make(...))] variants must not emit dead_code warnings on
-// aarch64_be, and nested attuned! with LE-only callees must compile cleanly.
+// aarch64_be or baseline wasm32, and nested attuned! with LE-only callees
+// compiles cleanly inside #[attune(dispatch)] (whose hidden NEON body is
+// omitted on aarch64_be).
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[target_feature(enable = "neon")]
 fn le_attuned_leaf_neon(v: f32) -> f32 {
@@ -225,18 +241,18 @@ fn le_attuned_leaf_scalar(v: f32) -> f32 {
     v + 0.25
 }
 
+#[attune(make(_neon, _scalar))]
+fn private_attune_direct_family(v: f32) -> f32 {
+    v + 2.0
+}
+
 #[attune(make(_neon_t, _scalar_t))]
 fn private_attune_proof_family(v: f32) -> f32 {
-    attuned!(le_attuned_leaf(v), [_neon, _scalar])
+    attuned!(private_attune_direct_family(v), [_neon, _scalar])
 }
 
 pub fn call_private_attune_proof_family(v: f32) -> f32 {
     attuned!(private_attune_proof_family(v), [_neon_t, _scalar_t])
-}
-
-#[attune(make(_neon, _scalar))]
-fn private_attune_direct_family(v: f32) -> f32 {
-    v + 2.0
 }
 
 #[attune(dispatch)]
@@ -245,10 +261,46 @@ pub fn nested_attuned_dispatch(v: f32) -> f32 {
         + attuned!(private_attune_direct_family(v), [_neon, _scalar])
 }
 
+// Regression test for token-bearing vector helpers (docs/ATTUNE.md pattern &
+// explicit generic f32x8<Token>) called from both #[attune(dispatch)] and
+// exposed #[attune(_*_t)] families on aarch64_be: covered NEON calls must keep
+// matching Token types instead of rewriting to scalar (which caused E0308).
+#[attune(_*, define(f32x8))]
+fn scale_vec_defined(v: f32x8, factor: f32) -> f32x8 {
+    v * f32x8::splat_t(Token::from_context(), factor)
+}
+
+#[attune(dispatch, define(f32x8))]
+pub fn scale8_dispatch(data: &mut [f32; 8]) {
+    let token = Token::from_context();
+    attuned!(scale_vec_defined(f32x8::load_t(token, data), 2.0)).store(data);
+}
+
+#[attune(_*)]
+fn scale_vec_explicit(
+    v: magetypes::simd::generic::f32x8<Token>,
+    factor: f32,
+) -> magetypes::simd::generic::f32x8<Token> {
+    v * magetypes::simd::generic::f32x8::<Token>::splat_t(Token::from_context(), factor)
+}
+
+#[attune(_*_t)]
+pub fn scale8_exposed(token: Token, data: &mut [f32; 8]) {
+    attuned!(scale_vec_explicit(
+        magetypes::simd::generic::f32x8::<Token>::load_t(token, data),
+        2.0
+    ))
+    .store(data);
+}
+
+pub fn call_scale8_exposed(data: &mut [f32; 8]) {
+    attuned!(scale8_exposed(data))
+}
+
 #[cfg(target_arch = "aarch64")]
 #[archmage::rite(neon)]
 fn nested_incant_in_tokenless_rite_neon(v: f32) -> f32 {
-    incant!(nested_leaf(v), [neon, scalar])
+    incant!(compat_leaf(v), [neon, scalar])
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -302,10 +354,14 @@ pub fn aarch64_be_smoke(x: f32) -> f32 {
     let via_nested = nested_incant_in_autoversion(via_incant);
     assert!((via_nested - (x + 1.5)).abs() < 1e-6);
     let via_attune_proof = call_private_attune_proof_family(via_incant);
-    assert!((via_attune_proof - (x + 1.25)).abs() < 1e-6);
+    assert!((via_attune_proof - (x + 3.0)).abs() < 1e-6);
     let via_attune_dispatch = nested_attuned_dispatch(via_incant);
     assert!((via_attune_dispatch - (2.0 * x + 4.25)).abs() < 1e-6);
     assert!((call_nested_neon_variants(via_incant) - via_incant).abs() < 1e-6);
+    let mut vec8 = [via_incant; 8];
+    scale8_dispatch(&mut vec8);
+    call_scale8_exposed(&mut vec8);
+    assert!((vec8[0] - via_incant * 4.0).abs() < 1e-5);
 
     magemath::expf::try_exp(via_incant).unwrap()
 }

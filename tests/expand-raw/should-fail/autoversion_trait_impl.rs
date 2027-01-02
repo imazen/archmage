@@ -25,7 +25,7 @@ impl Process for Filter {
                 return self.process_neon(__t, data);
             }
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         {
             if let Some(__t) = archmage::Wasm128Token::summon() {
                 return self.process_wasm128(__t, data);
@@ -89,7 +89,7 @@ impl Process for Filter {
         let _: () = <archmage::X64V3Token>::__ARCHMAGE_ASSERT_TIER_F38B284B;
         unsafe { __simd_inner_process_v3(self, __archmage_token, data) }
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     #[allow(dead_code)]
     #[inline(always)]
     fn process_neon(
@@ -115,7 +115,7 @@ impl Process for Filter {
         let _: () = <archmage::NeonToken>::__ARCHMAGE_ASSERT_TIER_72CB52B2;
         unsafe { __simd_inner_process_neon(self, __archmage_token, data) }
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     #[target_feature(enable = "simd128")]
     #[inline]
     #[allow(dead_code)]

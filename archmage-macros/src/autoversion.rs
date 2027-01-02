@@ -388,6 +388,7 @@ pub(crate) fn autoversion_impl(mut input_fn: LightFn, args: AutoversionArgs) -> 
                 wrapper_attrs: quote!(#[allow(dead_code)]),
                 shared: SharedOptions {
                     cfg_feature: tier.feature_gate.clone(),
+                    dispatch_only: true,
                     ..Default::default()
                 },
                 ..Default::default()

@@ -176,12 +176,23 @@ pub(crate) fn emit(
     );
 
     // Emit the function behind its cfg guard (empty for trait bounds and the
-    // default tier, which have no architecture).
-    let cfg_guard = drop_attrs_equal_to(
-        &mut variant_fn.attrs,
-        tier.target_arch,
-        options.cfg_feature.as_deref(),
-    );
+    // default tier, which have no architecture). Hidden dispatch-only variants
+    // use the stricter dispatch guard (skipping aarch64_be NEON and baseline
+    // wasm32 SIMD bodies that the dispatcher can never select).
+    let cfg_guard = if options.dispatch_only {
+        drop_attrs_equal_to_dispatch(
+            &mut variant_fn.attrs,
+            tier.target_arch,
+            tier.suffix,
+            options.cfg_feature.as_deref(),
+        )
+    } else {
+        drop_attrs_equal_to(
+            &mut variant_fn.attrs,
+            tier.target_arch,
+            options.cfg_feature.as_deref(),
+        )
+    };
     mark_emitted_fn_header(&mut variant_fn.vis, &mut variant_fn.sig);
     let vis = &variant_fn.vis;
     let sig = &variant_fn.sig;

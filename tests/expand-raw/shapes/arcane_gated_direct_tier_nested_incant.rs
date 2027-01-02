@@ -26,9 +26,8 @@ fn inner_scalar(_: ScalarToken, x: u32) -> u32 {
 )]
 #[inline]
 fn __arcane_outer(t: X64V3Token, x: u32) -> u32 {
-    '__incant_rewrite: {
-        use archmage::SimdToken;
-        #[cfg(all(feature = "gated", not(any())))] { inner_v3(t, x) }
+    {
+        #[cfg(feature = "gated")] { inner_v3(t, x) }
         #[cfg(not(any(feature = "gated")))] { inner_scalar(archmage::ScalarToken, x) }
     }
 }

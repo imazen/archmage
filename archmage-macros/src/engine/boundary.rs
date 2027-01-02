@@ -248,15 +248,31 @@ pub(crate) fn expand(
     // On wasm32, #[target_feature(enable = "simd128")] functions are safe (Rust 1.54+).
     // The wasm validation model guarantees unsupported instructions trap deterministically,
     // so there's no UB from feature mismatch. Skip the unsafe wrapper entirely.
+    let tier_suffix = token_type_name.and_then(crate::generated::canonical_token_to_tier_suffix);
     if target_arch == Some("wasm32") {
-        return arcane_impl_wasm_safe(input_fn, &args, target_feature_tokens, inline_tokens);
+        return arcane_impl_wasm_safe(
+            input_fn,
+            &args,
+            tier_suffix,
+            target_feature_tokens,
+            inline_tokens,
+        );
     }
 
-    let cfg_guard = drop_attrs_equal_to(
-        &mut input_fn.attrs,
-        target_arch,
-        args.shared.cfg_feature.as_deref(),
-    );
+    let cfg_guard = if args.shared.dispatch_only {
+        drop_attrs_equal_to_dispatch(
+            &mut input_fn.attrs,
+            target_arch,
+            tier_suffix,
+            args.shared.cfg_feature.as_deref(),
+        )
+    } else {
+        drop_attrs_equal_to(
+            &mut input_fn.attrs,
+            target_arch,
+            args.shared.cfg_feature.as_deref(),
+        )
+    };
     let callee = if args.nested {
         format_ident!("__simd_inner_{}", input_fn.sig.ident)
     } else {
@@ -358,14 +374,24 @@ struct BoundaryParts {
 pub(crate) fn arcane_impl_wasm_safe(
     mut input_fn: LightFn,
     args: &BoundaryOptions,
+    tier_suffix: Option<&str>,
     target_feature_tokens: TokenStream,
     inline_tokens: TokenStream,
 ) -> TokenStream {
-    let cfg_guard = drop_attrs_equal_to(
-        &mut input_fn.attrs,
-        Some("wasm32"),
-        args.shared.cfg_feature.as_deref(),
-    );
+    let cfg_guard = if args.shared.dispatch_only {
+        drop_attrs_equal_to_dispatch(
+            &mut input_fn.attrs,
+            Some("wasm32"),
+            tier_suffix,
+            args.shared.cfg_feature.as_deref(),
+        )
+    } else {
+        drop_attrs_equal_to(
+            &mut input_fn.attrs,
+            Some("wasm32"),
+            args.shared.cfg_feature.as_deref(),
+        )
+    };
     mark_emitted_fn_header(&mut input_fn.vis, &mut input_fn.sig);
     let vis = &input_fn.vis;
     let sig = &input_fn.sig;

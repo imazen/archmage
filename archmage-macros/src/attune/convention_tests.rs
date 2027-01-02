@@ -500,6 +500,45 @@ fn define_specializes_vector_types_in_direct_and_proof_signatures() {
         ),
     );
     assert!(dispatch_ok.iter().any(|f| f.sig.ident == "ok"));
+
+    // Associated-type bounds (`Iterator<Item: Into<f32x8>>`) specialize in
+    // helper signatures and are rejected on dispatcher signatures.
+    let constraint_items = expand(
+        quote!(_*, define(f32x8)),
+        quote!(
+            fn step<I: Iterator<Item: Into<f32x8>>>(it: I) -> usize {
+                it.count()
+            }
+        ),
+    );
+    let step_v3 = constraint_items
+        .iter()
+        .find(|f| f.sig.ident == "step_v3")
+        .unwrap()
+        .sig
+        .to_token_stream()
+        .to_string();
+    assert!(
+        step_v3.contains(
+            "Into < :: magetypes :: simd :: generic :: f32x8 < :: archmage :: X64V3Token > >"
+        ),
+        "{step_v3}"
+    );
+    let dispatch_constraint_err = super::expand(
+        quote!(dispatch, define(f32x8)),
+        quote!(
+            fn bad_step<I: Iterator<Item: Into<f32x8>>>(it: I) -> usize {
+                it.count()
+            }
+        ),
+    )
+    .unwrap_err();
+    assert!(
+        dispatch_constraint_err
+            .to_string()
+            .contains("tier-specific"),
+        "{dispatch_constraint_err}"
+    );
 }
 
 #[test]

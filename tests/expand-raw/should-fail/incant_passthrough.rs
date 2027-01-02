@@ -53,7 +53,7 @@ fn pass_through<T: IntoConcreteToken>(token: T, x: f32) -> f32 {
                 break '__incant inner_neon(__t, x);
             }
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         {
             if let Some(__t) = __incant_token.as_wasm128() {
                 break '__incant inner_wasm128(__t, x);
