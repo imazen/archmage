@@ -1,9 +1,8 @@
 # Choosing Magemath over the flat Magetypes approximations
 
-[Magemath](../magemath) (new in the 0.9.32 workspace, crate version 0.1.0)
-holds configurable `f32` power, exponential, logarithm and cube-root
-approximations. It depends on Magetypes vectors and Archmage proofs; Magetypes
-does not depend on Magemath.
+[Magemath](../magemath) holds configurable `f32` power, exponential, logarithm
+and cube-root approximations. It depends on Magetypes vectors and Archmage
+proofs; Magetypes does not depend on Magemath.
 
 Full guides on the documentation site:
 
@@ -46,7 +45,7 @@ Keeping `Validation::Checked` on `[0, 1]` with `.const_exponent(1.0 / 2.4).rejec
 ## When to keep Magetypes vs migrate to Magemath
 
 **Nothing in Magetypes changes or is deprecated by this crate.** The flat
-methods published in 0.9.31 (`pow_midp`, `exp2_lowp`, `log2_midp`, `cbrt_midp`,
+methods (`pow_midp`, `exp2_lowp`, `log2_midp`, `cbrt_midp`,
 their `_unchecked` / `_precise` spellings, and the rest) keep their arithmetic
 and remain supported. Migrate a kernel when you need what Magemath adds:
 
@@ -157,10 +156,12 @@ floating-point exception flags are not part of any contract.
 
 `Execution::Upgrade` (the default, `.upgrade()`) upgrades once per operation when
 runtime SIMD is wider or faster than the caller's token — including upgrading
-`X64V3Token` to `X64V4xToken`/`X64V4Token` under `avx512` for slices (16-lane
-`zmm` loop), 16-lane vectors, and 8-lane `Highp` `powf`, while keeping isolated
-4/8-lane `Midp`/`Lowp` `V3` calls inline. Use `.caller()` (`Execution::Caller`)
-inside a manual per-tier SIMD loop so body and tail stay on the exact same tier:
+`X64V3Token` to `X64V4Token` under `avx512` for slices (16-lane `zmm` loop),
+16-lane vectors, and 8-lane `Highp` `powf` (a held `X64V4xToken` downgrades to
+`X64V4Token` for the shared AVX-512 kernels), while keeping isolated 4/8-lane
+`Midp`/`Lowp` `V3` calls inline. Use `.caller()` (`Execution::Caller`) inside a
+manual per-tier SIMD loop so body and tail stay on the exact same tier without
+per-call probes:
 
 ```rust
 use archmage::ScalarToken;

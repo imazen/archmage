@@ -1,4 +1,4 @@
-// Rust 1.99.0; cargo-expand 1.0.126; wasm32-unknown-unknown; features: default
+// Rust 1.99.0; cargo-expand 1.0.126; wasm32-unknown-unknown (+simd128); features: default
 // example: direct
 pub mod direct {
     use archmage::prelude::*;

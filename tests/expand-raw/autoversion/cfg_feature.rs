@@ -19,7 +19,7 @@ fn sum(data: &[f32; 4]) -> f32 {
             return sum_neon(__t, data);
         }
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     {
         if let Some(__t) = archmage::Wasm128Token::summon() {
             return sum_wasm128(__t, data);
@@ -63,14 +63,14 @@ fn sum_v3(__archmage_token: archmage::X64V3Token, data: &[f32; 4]) -> f32 {
     let _: () = <archmage::X64V3Token>::__ARCHMAGE_ASSERT_TIER_F38B284B;
     unsafe { __arcane_sum_v3(__archmage_token, data) }
 }
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[doc(hidden)]
 #[target_feature(enable = "neon")]
 #[inline]
 fn __arcane_sum_neon(_token: archmage::NeonToken, data: &[f32; 4]) -> f32 {
     data.iter().sum()
 }
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[allow(dead_code)]
 #[inline(always)]
 fn sum_neon(__archmage_token: archmage::NeonToken, data: &[f32; 4]) -> f32 {
@@ -78,7 +78,7 @@ fn sum_neon(__archmage_token: archmage::NeonToken, data: &[f32; 4]) -> f32 {
     unsafe { __arcane_sum_neon(__archmage_token, data) }
 }
 #[cfg(target_arch = "wasm32")]
-#[target_feature(enable = "simd128")]
+#[cfg_attr(target_feature = "simd128", target_feature(enable = "simd128"))]
 #[inline]
 #[allow(dead_code)]
 fn sum_wasm128(_token: archmage::Wasm128Token, data: &[f32; 4]) -> f32 {

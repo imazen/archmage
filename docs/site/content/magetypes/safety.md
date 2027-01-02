@@ -9,7 +9,7 @@ Using magetypes takes no `unsafe` in your code, so your crate can keep
 archmage's tokens until all that is left for `unsafe` is 14 one-line blocks:
 loads, stores and views of vector storage, and the AVX-512 gathers and
 scatters. The [archmage safety model](@/archmage/concepts/safety.md) covers
-tokens and `#[arcane]`;
+tokens and `#[attune(wrap)]` (and legacy `#[arcane]`);
 [SOUNDNESS.md](https://github.com/imazen/archmage/blob/main/docs/SOUNDNESS.md)
 has the complete inventory.
 
@@ -20,7 +20,7 @@ Each layer relies on the one below it:
 1. **The token.** Every vector holds the archmage token it was built with, so
    code that has a vector has the proof that the CPU supports its operations.
 2. **The compiler checks the intrinsics.** Each x86 and NEON backend method is
-   an `#[arcane]` region for its token, so rustc rejects any intrinsic that the
+   an `#[attune(wrap)]` region for its token, so rustc rejects any intrinsic that the
    token's features don't cover. WASM SIMD intrinsics are safe to call
    anywhere, because a module that loads has its features. `cargo xtask
    soundness` re-checks all 5,485 magetypes intrinsic calls in 0.9.30 against

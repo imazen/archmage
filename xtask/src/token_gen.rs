@@ -514,7 +514,7 @@ fn gen_summon_native(token: &TokenDef, arch: &str) -> String {
         // With testable_dispatch, use cache so runtime disabling works.
         let cache_name = cache_var_name(&token.name);
         return formatdoc! {"
-            {INDENT}#[inline]
+            {INDENT}#[inline(always)]
             {INDENT}fn summon() -> Option<Self> {{
             {INDENT}    #[cfg(not(feature = \"testable_dispatch\"))]
             {INDENT}    {{
@@ -540,6 +540,7 @@ fn gen_summon_native(token: &TokenDef, arch: &str) -> String {
     let detect_fn_name = lower_snake(&token.name, "detect");
 
     if arch == "aarch64" {
+        let nostd_unavailable = aarch64_nostd_unavailable_cfg(&check_features);
         return formatdoc! {"
             {INDENT}#[inline(always)]
             {INDENT}fn summon() -> Option<Self> {{
@@ -558,8 +559,19 @@ fn gen_summon_native(token: &TokenDef, arch: &str) -> String {
             {INDENT}        Some(unsafe {{ Self::from_context() }})
             {INDENT}    }}
 
+            {INDENT}    // No runtime detector and not compile-time enabled: fold directly to None
+            {INDENT}    // so no_std builds dead-strip unreachable SIMD kernels and cache/detect code.
+            {INDENT}    #[cfg(all(not(target_endian = \"big\"), not(all({all_features})), {nostd_unavailable}))]
+            {INDENT}    {{
+            {INDENT}        None
+            {INDENT}    }}
+
             {INDENT}    // Runtime path with caching
-            {INDENT}    #[cfg(all(not(target_endian = \"big\"), not(all({all_features}{dct_guard}))))]
+            {INDENT}    #[cfg(all(
+            {INDENT}        not(target_endian = \"big\"),
+            {INDENT}        not(all({all_features}{dct_guard})),
+            {INDENT}        not(all(not(all({all_features})), {nostd_unavailable}))
+            {INDENT}    ))]
             {INDENT}    {{
             {INDENT}        match {cache_name}.load(Ordering::Relaxed) {{
             {INDENT}            // SAFETY: 2 is only ever stored by {detect_fn_name}()
@@ -585,8 +597,18 @@ fn gen_summon_native(token: &TokenDef, arch: &str) -> String {
         {INDENT}        Some(unsafe {{ Self::from_context() }})
         {INDENT}    }}
 
+        {INDENT}    // No std runtime detector and not compile-time enabled: fold directly to None
+        {INDENT}    // so no_std builds dead-strip unreachable SIMD kernels and cache/detect code.
+        {INDENT}    #[cfg(all(not(feature = \"std\"), not(all({all_features}))))]
+        {INDENT}    {{
+        {INDENT}        None
+        {INDENT}    }}
+
         {INDENT}    // Runtime path with caching
-        {INDENT}    #[cfg(not(all({all_features}{dct_guard})))]
+        {INDENT}    #[cfg(all(
+        {INDENT}        not(all({all_features}{dct_guard})),
+        {INDENT}        not(all(not(feature = \"std\"), not(all({all_features}))))
+        {INDENT}    ))]
         {INDENT}    {{
         {INDENT}        match {cache_name}.load(Ordering::Relaxed) {{
         {INDENT}            // SAFETY: 2 is only ever stored by {detect_fn_name}()
@@ -598,6 +620,35 @@ fn gen_summon_native(token: &TokenDef, arch: &str) -> String {
         {INDENT}    }}
         {INDENT}}}
     "}
+}
+
+/// Predicate matching AArch64 `no_std` targets that have no runtime feature
+/// detector for `check_features`.
+///
+/// Mirrors `src/detect.rs`:
+/// - `target_os = "windows"` always has `winarm-cpufeatures` without `std`.
+/// - Apple Silicon (`macos` / `macabi` / `sim`) guarantees the M1 baseline
+///   features (`neon, aes, sha2, sha3, crc, dotprod, rdm, fp16, fhm, fcma`)
+///   even in `no_std` when `-Ctarget-cpu=native` drops `cfg(target_feature)`.
+/// - Every other non-`std` AArch64 target (Linux, embedded, iOS devices, and
+///   Apple Silicon for post-M1 features like `i8mm`/`bf16`) has no runtime
+///   detector, so `summon()` can fold directly to `None`.
+fn aarch64_nostd_unavailable_cfg(check_features: &[&str]) -> &'static str {
+    const APPLE_M1_BASELINE: &[&str] = &[
+        "neon", "aes", "sha2", "sha3", "crc", "dotprod", "rdm", "fp16", "fhm", "fcma",
+    ];
+    let all_apple_m1 = check_features.iter().all(|f| APPLE_M1_BASELINE.contains(f));
+    if all_apple_m1 {
+        concat!(
+            "not(any(",
+            "feature = \"std\", ",
+            "target_os = \"windows\", ",
+            "all(target_vendor = \"apple\", any(target_os = \"macos\", target_abi = \"macabi\", target_abi = \"sim\"))",
+            "))"
+        )
+    } else {
+        "not(any(feature = \"std\", target_os = \"windows\"))"
+    }
 }
 
 /// Generate the cold-path detection function for a native cached token (x86-64 or AArch64).
@@ -624,9 +675,14 @@ fn gen_summon_cold_native(token: &TokenDef, arch: &str) -> String {
     let all_features = cfg_all_features(&check_features);
 
     let detect_cfg = if arch == "aarch64" {
-        format!("all(not(target_endian = \"big\"), not(all({all_features}{dct_guard})))")
+        let nostd_unavailable = aarch64_nostd_unavailable_cfg(&check_features);
+        format!(
+            "all(not(target_endian = \"big\"), not(all({all_features}{dct_guard})), not(all(not(all({all_features})), {nostd_unavailable})))"
+        )
     } else {
-        format!("not(all({all_features}{dct_guard}))")
+        format!(
+            "all(not(all({all_features}{dct_guard})), not(all(not(feature = \"std\"), not(all({all_features})))))"
+        )
     };
 
     formatdoc! {"
@@ -668,7 +724,7 @@ fn gen_summon_wasm(token: &TokenDef) -> String {
     let all_conditions = cfg_all_features(&check_features);
     let disabled_name = disabled_var_name(&token.name);
     formatdoc! {"
-        {INDENT}#[inline]
+        {INDENT}#[inline(always)]
         {INDENT}fn summon() -> Option<Self> {{
         {INDENT}    #[cfg(all(target_arch = \"wasm32\", {all_conditions}))]
         {INDENT}    {{

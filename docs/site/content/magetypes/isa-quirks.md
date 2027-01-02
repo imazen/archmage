@@ -296,6 +296,17 @@ by up to 178 ULP; the maxima against the true value move by at most 0.43 ULP
 
 Floating-point reductions retain backend-dependent association. Single-rounding
 multiply-add does not make an entire algorithm independent of reduction order.
+Polyfilled wide `reduce_add` (`X64V3Token` `f32x16`/`f64x8`, `NeonToken`
+`f32x16`/`f64x8`, and `Wasm128Token` `f64x4`/`f32x16`/`f64x8`) reduces each
+sub-vector horizontally before adding partial sums to preserve 0.9.x rounding
+order. Polyfilled wide `reduce_min`/`reduce_max` fold sub-vectors lane-wise
+before a single horizontal reduction: NEON (`f32`/`f64`) and WASM (`f32`/`f64`)
+prefer numbers over quiet NaNs across sub-vectors, NEON strictly orders
+`-0.0 < +0.0` throughout (quietening and propagating `sNaN` per ARMv8
+`FMINNM`/`FMAXNM`), WASM orders `-0.0 < +0.0` across sub-vector folds while
+final horizontal ties follow `f32::min`/`f64::min` operand order, and x86 V3
+`f32x16`/`f64x8` fold halves with number-preferring `min`/`max` before the
+256-bit horizontal `_mm_min_ps`/`_mm_min_pd` reduction.
 
 ## Reciprocal and reciprocal square root
 

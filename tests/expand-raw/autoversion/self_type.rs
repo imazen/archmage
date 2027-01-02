@@ -22,7 +22,7 @@ impl P {
                 return self.apply_neon(__t, x);
             }
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         {
             if let Some(__t) = archmage::Wasm128Token::summon() {
                 return self.apply_wasm128(__t, x);
@@ -66,7 +66,7 @@ impl P {
         let _: () = <archmage::X64V3Token>::__ARCHMAGE_ASSERT_TIER_F38B284B;
         unsafe { __simd_inner_apply_v3(self, __archmage_token, x) }
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     #[allow(dead_code)]
     #[inline(always)]
     fn apply_neon(&self, __archmage_token: archmage::NeonToken, x: f32) -> f32 {
@@ -83,7 +83,7 @@ impl P {
         unsafe { __simd_inner_apply_neon(self, __archmage_token, x) }
     }
     #[cfg(target_arch = "wasm32")]
-    #[target_feature(enable = "simd128")]
+    #[cfg_attr(target_feature = "simd128", target_feature(enable = "simd128"))]
     #[inline]
     #[allow(dead_code)]
     fn apply_wasm128(&self, _token: archmage::Wasm128Token, x: f32) -> f32 {

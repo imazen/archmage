@@ -68,7 +68,7 @@ fn dispatch(x: f32) -> f32 {
                 break '__incant inner_neon(__t, x);
             }
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         {
             if let Some(__t) = archmage::Wasm128Token::summon() {
                 break '__incant inner_wasm128(__t, x);

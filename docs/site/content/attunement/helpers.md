@@ -41,6 +41,40 @@ in this example. `attuned!` resolves that family name. A missing applicable
 variant is a compile error. Keep the default tier set for both caller and helper
 until you need a sparse family or explicit gates.
 
+Vector-taking helpers work the same way — `define(f32x8)` specializes `f32x8`
+in both the helper's signature and its body:
+
+```rust
+#![forbid(unsafe_code)]
+use archmage::prelude::*;
+
+#[attune(_*, define(f32x8))]
+fn scale_vec(v: f32x8, factor: f32) -> f32x8 {
+    v * f32x8::splat_t(Token::from_context(), factor)
+}
+
+#[attune(dispatch, define(f32x8))]
+pub fn scale_chunks(values: &mut [f32], factor: f32) {
+    let token = Token::from_context();
+    let (chunks, tail) = f32x8::partition_slice_mut_t(token, values);
+    for chunk in chunks {
+        attuned!(scale_vec(f32x8::load_t(token, chunk), factor)).store(chunk);
+    }
+    for value in tail {
+        *value *= factor;
+    }
+}
+
+let mut values = [2.0; 11];
+scale_chunks(&mut values, 0.5);
+assert_eq!(values, [1.0; 11]);
+```
+
+**`#[cfg]` rule:** never add manual `#[cfg(target_arch = ...)]` or
+`target_feature = "sse2"` on `#[attune]` items or `use archmage::prelude::*`.
+`#[attune]` emits its own architecture and Cargo feature guards (`cfg(avx512)`);
+only manual calls to a named `_v3_t` function need an x86 `#[cfg]`.
+
 ## Choose the surface you need
 
 | Attribute | Callable surface | Legacy counterpart |

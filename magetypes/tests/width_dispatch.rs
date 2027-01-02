@@ -95,10 +95,20 @@ fn constructors_preserve_lane_order_and_bits_at_each_width() {
     let Some(token) = archmage::X64V3Token::summon() else {
         return;
     };
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     let token = archmage::NeonToken::summon().expect("AArch64 NEON");
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "aarch64", target_endian = "big"))]
+    {
+        assert!(archmage::NeonToken::summon().is_none());
+        return;
+    }
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     let token = archmage::Wasm128Token::summon().expect("Wasm SIMD128");
+    #[cfg(all(target_arch = "wasm32", not(target_feature = "simd128")))]
+    {
+        assert!(archmage::Wasm128Token::summon().is_none());
+        return;
+    }
 
     check_width_dispatch_all_types(token);
 

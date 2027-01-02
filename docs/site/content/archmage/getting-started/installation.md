@@ -4,7 +4,7 @@ weight = 1
 aliases = ["archmage/reference/features/", "magetypes/getting-started/installation/"]
 +++
 
-Use Rust 1.89 or newer. Add both crates for the vector examples:
+Use Rust 1.89 or newer. Add both crates for the vector examples (pin exact matching versions such as `"=0.9.34-beta.1"` when testing a beta prerelease):
 
 ```toml
 [dependencies]

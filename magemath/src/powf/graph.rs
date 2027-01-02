@@ -3,7 +3,7 @@
 use super::{PowfError, PowfErrorKind};
 #[cfg(all(feature = "std", not(miri)))]
 pub(super) use crate::lanes::arith::STD;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 pub(super) use crate::lanes::arith::WASM_SOFTWARE;
 pub(super) use crate::lanes::arith::{NATIVE, SOFTWARE};
 use crate::lanes::{F32Lanes, I32Lanes, madd};
@@ -626,7 +626,24 @@ fn eval_profile<V: F32Lanes, K: Kernel, const ARITHMETIC: usize>(
 
 macro_rules! narrow_kernel_entries {
     ($cfg_entry:ident, $const_entry:ident, $float:ident, $lanes:literal) => {
-        #[archmage::attune(_*_t, -v4)]
+        #[archmage::attune(_*_t, -wasm128)]
+        pub(super) fn $cfg_entry<const ARITHMETIC: usize>(
+            token: Token,
+            bases: [f32; $lanes],
+            exponent: f32,
+            cfg: KernelCfg,
+        ) -> Result<[f32; $lanes], PowfError> {
+            eval_dbg::<_, ARITHMETIC>(
+                token,
+                magetypes::simd::generic::$float::from_array_t(token, bases),
+                exponent,
+                cfg,
+            )
+            .map(|result| result.to_array())
+        }
+
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        #[archmage::attune(_wasm128_t)]
         pub(super) fn $cfg_entry<const ARITHMETIC: usize>(
             token: Token,
             bases: [f32; $lanes],
@@ -643,7 +660,26 @@ macro_rules! narrow_kernel_entries {
         }
 
         #[cfg(not(debug_assertions))]
-        #[archmage::attune(_*_t, -v4)]
+        #[archmage::attune(_*_t, -wasm128)]
+        pub(super) fn $const_entry<K: Kernel, const ARITHMETIC: usize>(
+            token: Token,
+            bases: [f32; $lanes],
+            exponent: f32,
+        ) -> Result<[f32; $lanes], PowfError> {
+            eval_profile::<_, K, ARITHMETIC>(
+                token,
+                magetypes::simd::generic::$float::from_array_t(token, bases),
+                exponent,
+            )
+            .map(|result| result.to_array())
+        }
+
+        #[cfg(all(
+            target_arch = "wasm32",
+            target_feature = "simd128",
+            not(debug_assertions)
+        ))]
+        #[archmage::attune(_wasm128_t)]
         pub(super) fn $const_entry<K: Kernel, const ARITHMETIC: usize>(
             token: Token,
             bases: [f32; $lanes],
@@ -663,7 +699,24 @@ narrow_kernel_entries!(kernel4_cfg, kernel4_with, f32x4, 4);
 narrow_kernel_entries!(kernel8_cfg, kernel8_with, f32x8, 8);
 
 #[cfg(feature = "w512")]
-#[archmage::attune(_*_t, +v4(cfg(avx512)))]
+#[archmage::attune(_*_t, -wasm128, +v4(cfg(avx512)))]
+pub(super) fn kernel16_cfg<const ARITHMETIC: usize>(
+    token: Token,
+    bases: [f32; 16],
+    exponent: f32,
+    cfg: KernelCfg,
+) -> Result<[f32; 16], PowfError> {
+    eval_dbg::<_, ARITHMETIC>(
+        token,
+        magetypes::simd::generic::f32x16::from_array_t(token, bases),
+        exponent,
+        cfg,
+    )
+    .map(|result| result.to_array())
+}
+
+#[cfg(all(feature = "w512", target_arch = "wasm32", target_feature = "simd128"))]
+#[archmage::attune(_wasm128_t)]
 pub(super) fn kernel16_cfg<const ARITHMETIC: usize>(
     token: Token,
     bases: [f32; 16],
@@ -680,7 +733,27 @@ pub(super) fn kernel16_cfg<const ARITHMETIC: usize>(
 }
 
 #[cfg(all(feature = "w512", not(debug_assertions)))]
-#[archmage::attune(_*_t, +v4(cfg(avx512)))]
+#[archmage::attune(_*_t, -wasm128, +v4(cfg(avx512)))]
+pub(super) fn kernel16_with<K: Kernel, const ARITHMETIC: usize>(
+    token: Token,
+    bases: [f32; 16],
+    exponent: f32,
+) -> Result<[f32; 16], PowfError> {
+    eval_profile::<_, K, ARITHMETIC>(
+        token,
+        magetypes::simd::generic::f32x16::from_array_t(token, bases),
+        exponent,
+    )
+    .map(|result| result.to_array())
+}
+
+#[cfg(all(
+    feature = "w512",
+    target_arch = "wasm32",
+    target_feature = "simd128",
+    not(debug_assertions)
+))]
+#[archmage::attune(_wasm128_t)]
 pub(super) fn kernel16_with<K: Kernel, const ARITHMETIC: usize>(
     token: Token,
     bases: [f32; 16],
@@ -779,6 +852,7 @@ pub(super) fn slice8_cfg<const ARITHMETIC: usize>(
     Ok(())
 }
 
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 #[archmage::attune(_wasm128_t)]
 pub(super) fn slice4_cfg<const ARITHMETIC: usize>(
     token: Token,
@@ -855,7 +929,11 @@ pub(super) fn slice8_with<K: Kernel, const ARITHMETIC: usize>(
     Ok(())
 }
 
-#[cfg(not(debug_assertions))]
+#[cfg(all(
+    target_arch = "wasm32",
+    target_feature = "simd128",
+    not(debug_assertions)
+))]
 #[archmage::attune(_wasm128_t)]
 pub(super) fn slice4_with<K: Kernel, const ARITHMETIC: usize>(
     token: Token,

@@ -2,13 +2,10 @@
 #[cfg(any(
     all(target_arch = "x86_64", target_feature = "sse2"),
     target_arch = "aarch64",
-    target_arch = "wasm32"
+    all(target_arch = "wasm32", target_feature = "simd128")
 ))]
 use super::highp_simd;
-use super::{
-    PowfError, PowfErrorKind, PowfOptions, const_api::refine_slice_error, dispatch::Plan, graph,
-    highp, highp_scalar,
-};
+use super::{PowfError, PowfErrorKind, PowfOptions, dispatch::Plan, graph, highp, highp_scalar};
 use crate::{Execution, SliceError};
 use archmage::ScalarToken;
 use highp::HighpCfg;
@@ -89,7 +86,7 @@ fn eval_alg_token_const<const CFG: u128, T: archmage::IntoConcreteToken, const N
     if const { crate::plan::token_tier::<T>() == crate::plan::TIER_NEON } {
         return neon_alg::<N>(t.try_neon().unwrap(), alg_kind, bases);
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     if const { crate::plan::token_tier::<T>() == crate::plan::TIER_WASM } {
         return wasm_alg::<N>(t.try_wasm128().unwrap(), alg_kind, bases);
     }
@@ -116,7 +113,7 @@ fn eval_pow_token_const<
     if const { crate::plan::token_tier::<T>() == crate::plan::TIER_V4 } {
         if const { N == 1 } {
             let mut out = [0.0; N];
-            out[0] = v3_scalar::<ELIDE>(t.try_v3().unwrap(), bases[0], n);
+            out[0] = native_scalar_v3_t::<ELIDE>(t.try_v3().unwrap(), bases[0], n);
             return out;
         }
         if const { N < 8 } {
@@ -128,7 +125,7 @@ fn eval_pow_token_const<
     if const { crate::plan::token_tier::<T>() == crate::plan::TIER_V3 } {
         if const { N == 1 } {
             let mut out = [0.0; N];
-            out[0] = v3_scalar::<ELIDE>(t.try_v3().unwrap(), bases[0], n);
+            out[0] = native_scalar_v3_t::<ELIDE>(t.try_v3().unwrap(), bases[0], n);
             return out;
         }
         #[cfg(feature = "avx512")]
@@ -143,17 +140,17 @@ fn eval_pow_token_const<
     if const { crate::plan::token_tier::<T>() == crate::plan::TIER_NEON } {
         if const { N == 1 } {
             let mut out = [0.0; N];
-            out[0] = neon_scalar::<ELIDE>(t.try_neon().unwrap(), bases[0], n);
+            out[0] = native_scalar_neon_t::<ELIDE>(t.try_neon().unwrap(), bases[0], n);
             return out;
         }
         return neon::<ELIDE, ZERO, N>(t.try_neon().unwrap(), bases, n);
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     if const { crate::plan::token_tier::<T>() == crate::plan::TIER_WASM } {
         if crate::wasm_fma::powf_f64_fuses() {
             if const { N == 1 } {
                 let mut out = [0.0; N];
-                out[0] = wasm_scalar::<ELIDE>(t.try_wasm128().unwrap(), bases[0], n);
+                out[0] = native_scalar_wasm128_t::<ELIDE>(t.try_wasm128().unwrap(), bases[0], n);
                 return out;
             }
             return wasm::<ELIDE, ZERO, N>(t.try_wasm128().unwrap(), bases, n);
@@ -250,7 +247,9 @@ fn slice_token_const_run<
                     index: base,
                 });
             }
-            return Err(refine_highp_chunk(plan, cfg, src, base, error, n));
+            return Err(refine_highp_chunk_const::<ELIDE, ALGEBRAIC>(
+                plan, cfg, src, base, error, n,
+            ));
         }};
     }
     #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
@@ -286,7 +285,7 @@ fn slice_token_const_run<
             neon_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(neon, cfg, src, dst, n)
         );
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     if const { crate::plan::token_tier::<T>() == crate::plan::TIER_WASM } {
         let wasm = t.try_wasm128().unwrap();
         if crate::wasm_fma::powf_f64_fuses() {
@@ -377,7 +376,7 @@ fn slice_with_options(
             index: base,
         });
     }
-    Err(refine_highp_chunk(plan, cfg, src, base, error, n))
+    Err(refine_highp_chunk_runtime(plan, cfg, src, base, error, n))
 }
 
 #[inline(always)]
@@ -424,7 +423,7 @@ fn run_alg_plan<const N: usize>(plan: Plan, alg_kind: u8, bases: [f32; N]) -> [f
         }
         #[cfg(target_arch = "aarch64")]
         Plan::Neon(t) => neon_alg::<N>(t, alg_kind, bases),
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         Plan::Wasm(t, _) => wasm_alg::<N>(t, alg_kind, bases),
         _ => highp::eval_alg_token::<_, N>(ScalarToken, alg_kind, bases),
     }
@@ -440,13 +439,13 @@ fn run_pow_plan<const ELIDE: bool, const ZERO: bool, const N: usize>(
         let mut out = [0.0; N];
         out[0] = match plan {
             #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
-            Plan::V3(t) => v3_scalar::<ELIDE>(t, bases[0], n),
+            Plan::V3(t) => native_scalar_v3_t::<ELIDE>(t, bases[0], n),
             #[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "avx512"))]
-            Plan::V4(t) => v3_scalar::<ELIDE>(t.v3(), bases[0], n),
+            Plan::V4(t) => native_scalar_v3_t::<ELIDE>(t.v3(), bases[0], n),
             #[cfg(target_arch = "aarch64")]
-            Plan::Neon(t) => neon_scalar::<ELIDE>(t, bases[0], n),
-            #[cfg(target_arch = "wasm32")]
-            Plan::Wasm(t, true) => wasm_scalar::<ELIDE>(t, bases[0], n),
+            Plan::Neon(t) => native_scalar_neon_t::<ELIDE>(t, bases[0], n),
+            #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+            Plan::Wasm(t, true) => native_scalar_wasm128_t::<ELIDE>(t, bases[0], n),
             _ => highp_scalar::pow::<ScalarToken, { graph::SOFTWARE }, ELIDE>(
                 ScalarToken,
                 bases[0],
@@ -468,7 +467,7 @@ fn run_pow_plan<const ELIDE: bool, const ZERO: bool, const N: usize>(
         }
         #[cfg(target_arch = "aarch64")]
         Plan::Neon(t) => neon::<ELIDE, ZERO, N>(t, bases, n),
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         Plan::Wasm(t, true) => wasm::<ELIDE, ZERO, N>(t, bases, n),
         _ => scalar::<ScalarToken, { graph::SOFTWARE }, ELIDE, N>(ScalarToken, bases, n),
     }
@@ -511,28 +510,21 @@ fn scalar<
     out
 }
 
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
-#[archmage::attune(wrap)]
-fn v3_scalar<const ELIDE: bool>(t: archmage::X64V3Token, x: f32, n: f32) -> f32 {
-    highp_scalar::pow::<archmage::X64V3Token, { graph::NATIVE }, ELIDE>(t, x, n)
+#[archmage::attune(_v3_t, _neon_t)]
+fn native_scalar<const ELIDE: bool>(t: Token, x: f32, n: f32) -> f32 {
+    highp_scalar::pow::<Token, { graph::NATIVE }, ELIDE>(t, x, n)
 }
 
-#[cfg(target_arch = "aarch64")]
-#[archmage::attune(wrap)]
-fn neon_scalar<const ELIDE: bool>(t: archmage::NeonToken, x: f32, n: f32) -> f32 {
-    highp_scalar::pow::<archmage::NeonToken, { graph::NATIVE }, ELIDE>(t, x, n)
-}
-
-#[cfg(target_arch = "wasm32")]
-#[archmage::attune(wrap)]
-fn wasm_scalar<const ELIDE: bool>(t: archmage::Wasm128Token, x: f32, n: f32) -> f32 {
-    highp_scalar::pow::<archmage::Wasm128Token, { graph::NATIVE }, ELIDE>(t, x, n)
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[archmage::attune(_wasm128_t)]
+fn native_scalar<const ELIDE: bool>(t: Token, x: f32, n: f32) -> f32 {
+    highp_scalar::pow::<Token, { graph::NATIVE }, ELIDE>(t, x, n)
 }
 
 #[cfg(any(
     all(target_arch = "x86_64", target_feature = "sse2"),
     target_arch = "aarch64",
-    target_arch = "wasm32"
+    all(target_arch = "wasm32", target_feature = "simd128")
 ))]
 trait HighpChunk<const ELIDE: bool, const ZERO: bool, const N: usize>:
     magetypes::simd::backends::F64x2Backend
@@ -543,7 +535,7 @@ trait HighpChunk<const ELIDE: bool, const ZERO: bool, const N: usize>:
 #[cfg(any(
     all(target_arch = "x86_64", target_feature = "sse2"),
     target_arch = "aarch64",
-    target_arch = "wasm32"
+    all(target_arch = "wasm32", target_feature = "simd128")
 ))]
 macro_rules! packed_backend {
     ($token:ident, $packed:ident, $array:ident, $alg:ident, $slice:ident, $width:literal) => {
@@ -596,13 +588,13 @@ packed_backend!(X64V3Token, packed4, v3, v3_alg, v3_slice, 8);
 packed_backend!(X64V4Token, packed8, v4, v4_alg, v4_slice, 8);
 #[cfg(target_arch = "aarch64")]
 packed_backend!(NeonToken, packed2, neon, neon_alg, neon_slice, 8);
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 packed_backend!(Wasm128Token, packed2, wasm, wasm_alg, wasm_slice, 4);
 
 #[cfg(any(
     all(target_arch = "x86_64", target_feature = "sse2"),
     target_arch = "aarch64",
-    target_arch = "wasm32"
+    all(target_arch = "wasm32", target_feature = "simd128")
 ))]
 #[cfg_attr(debug_assertions, inline)]
 #[cfg_attr(not(debug_assertions), inline(always))]
@@ -642,7 +634,7 @@ fn eval_alg_slice_loop<T: magetypes::simd::backends::F64x2Backend, const N: usiz
 #[cfg(any(
     all(target_arch = "x86_64", target_feature = "sse2"),
     target_arch = "aarch64",
-    target_arch = "wasm32"
+    all(target_arch = "wasm32", target_feature = "simd128")
 ))]
 #[cfg_attr(debug_assertions, inline)]
 #[cfg_attr(not(debug_assertions), inline(always))]
@@ -746,7 +738,7 @@ fn run_slice<const ELIDE: bool, const ZERO: bool, const VALIDATE: bool, const AL
         Plan::V4(t) => v4_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(t, cfg, src, dst, n),
         #[cfg(target_arch = "aarch64")]
         Plan::Neon(t) => neon_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(t, cfg, src, dst, n),
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         Plan::Wasm(t, true) => wasm_slice::<ELIDE, ZERO, VALIDATE, ALGEBRAIC>(t, cfg, src, dst, n),
         _ => scalar_slice::<ELIDE, VALIDATE, ALGEBRAIC>(cfg, src, dst, n),
     }
@@ -765,9 +757,14 @@ fn select(t: impl archmage::IntoConcreteToken, caller_only: bool, wide: bool) ->
     }
 }
 
+/// Replay a failed SIMD `Highp` chunk one lane at a time to identify the first
+/// failing element. Callers already return early when `plan.midp_slice_width() == 1`
+/// (`Plan::Software`, `Plan::Std`, `Plan::Wasm(_, false)`), so this helper only
+/// evaluates native SIMD tiers and never pulls dead software-FMA or unrelated
+/// algebraic / `<ELIDE, ZERO>` code into checked `Highp` slice consumers.
 #[cold]
 #[inline(never)]
-fn refine_highp_chunk(
+fn refine_highp_chunk_const<const ELIDE: bool, const ALGEBRAIC: bool>(
     plan: Plan,
     cfg: HighpCfg,
     src: &[f32],
@@ -775,9 +772,88 @@ fn refine_highp_chunk(
     error: PowfError,
     n: f32,
 ) -> SliceError<PowfErrorKind> {
-    refine_slice_error(src, base, plan.midp_slice_width().min(8), error, |x| {
-        eval_array(plan, cfg, [x], n).map(|value| value[0])
-    })
+    #[cfg(any(
+        all(target_arch = "x86_64", target_feature = "sse2"),
+        target_arch = "aarch64",
+        all(target_arch = "wasm32", target_feature = "simd128")
+    ))]
+    {
+        super::const_api::refine_slice_error(
+            src,
+            base,
+            plan.midp_slice_width().min(8),
+            error,
+            |x| {
+                let (bases, nan_mask) = prepare::<true, 1>(cfg, [x], n)?;
+                let out = if ALGEBRAIC {
+                    match plan {
+                        #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+                        Plan::V3(t) => v3_alg::<1>(t, cfg.alg_kind, bases),
+                        #[cfg(all(
+                            target_arch = "x86_64",
+                            target_feature = "sse2",
+                            feature = "avx512"
+                        ))]
+                        Plan::V4(t) => v3_alg::<1>(t.v3(), cfg.alg_kind, bases),
+                        #[cfg(target_arch = "aarch64")]
+                        Plan::Neon(t) => neon_alg::<1>(t, cfg.alg_kind, bases),
+                        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+                        Plan::Wasm(t, _) => wasm_alg::<1>(t, cfg.alg_kind, bases),
+                        _ => return Err(error),
+                    }
+                } else {
+                    let v = match plan {
+                        #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+                        Plan::V3(t) => native_scalar_v3_t::<ELIDE>(t, bases[0], n),
+                        #[cfg(all(
+                            target_arch = "x86_64",
+                            target_feature = "sse2",
+                            feature = "avx512"
+                        ))]
+                        Plan::V4(t) => native_scalar_v3_t::<ELIDE>(t.v3(), bases[0], n),
+                        #[cfg(target_arch = "aarch64")]
+                        Plan::Neon(t) => native_scalar_neon_t::<ELIDE>(t, bases[0], n),
+                        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+                        Plan::Wasm(t, true) => native_scalar_wasm128_t::<ELIDE>(t, bases[0], n),
+                        _ => return Err(error),
+                    };
+                    [v]
+                };
+                Ok(finish::<true, 1>(cfg, &bases, out, n, nan_mask)?[0])
+            },
+        )
+    }
+    #[cfg(not(any(
+        all(target_arch = "x86_64", target_feature = "sse2"),
+        target_arch = "aarch64",
+        all(target_arch = "wasm32", target_feature = "simd128")
+    )))]
+    {
+        let _ = (plan, cfg, src, n);
+        SliceError {
+            kind: error.kind,
+            index: base,
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn refine_highp_chunk_runtime(
+    plan: Plan,
+    cfg: HighpCfg,
+    src: &[f32],
+    base: usize,
+    error: PowfError,
+    n: f32,
+) -> SliceError<PowfErrorKind> {
+    if cfg.alg_kind != 0 {
+        refine_highp_chunk_const::<false, true>(plan, cfg, src, base, error, n)
+    } else if !cfg.elide || cfg.subnormals {
+        refine_highp_chunk_const::<false, false>(plan, cfg, src, base, error, n)
+    } else {
+        refine_highp_chunk_const::<true, false>(plan, cfg, src, base, error, n)
+    }
 }
 
 #[cfg_attr(debug_assertions, inline(never))]
@@ -863,7 +939,7 @@ fn refine_std_chunk(
     error: PowfError,
     n: f32,
 ) -> SliceError<PowfErrorKind> {
-    refine_slice_error(src, base, 8, error, |x| {
+    super::const_api::refine_slice_error(src, base, 8, error, |x| {
         highp::run_cfg(cfg, [x], n).map(|value| value[0])
     })
 }

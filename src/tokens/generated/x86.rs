@@ -83,7 +83,7 @@ impl SimdToken for X64V1Token {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn summon() -> Option<Self> {
         #[cfg(not(feature = "testable_dispatch"))]
         {
@@ -321,16 +321,46 @@ impl SimdToken for X64V2Token {
             Some(unsafe { Self::from_context() })
         }
 
+        // No std runtime detector and not compile-time enabled: fold directly to None
+        // so no_std builds dead-strip unreachable SIMD kernels and cache/detect code.
+        #[cfg(all(
+            not(feature = "std"),
+            not(all(
+                target_feature = "sse3",
+                target_feature = "ssse3",
+                target_feature = "sse4.1",
+                target_feature = "sse4.2",
+                target_feature = "popcnt",
+                target_feature = "cmpxchg16b"
+            ))
+        ))]
+        {
+            None
+        }
+
         // Runtime path with caching
-        #[cfg(not(all(
-            target_feature = "sse3",
-            target_feature = "ssse3",
-            target_feature = "sse4.1",
-            target_feature = "sse4.2",
-            target_feature = "popcnt",
-            target_feature = "cmpxchg16b",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(all(
+                target_feature = "sse3",
+                target_feature = "ssse3",
+                target_feature = "sse4.1",
+                target_feature = "sse4.2",
+                target_feature = "popcnt",
+                target_feature = "cmpxchg16b",
+                not(feature = "testable_dispatch")
+            )),
+            not(all(
+                not(feature = "std"),
+                not(all(
+                    target_feature = "sse3",
+                    target_feature = "ssse3",
+                    target_feature = "sse4.1",
+                    target_feature = "sse4.2",
+                    target_feature = "popcnt",
+                    target_feature = "cmpxchg16b"
+                ))
+            ))
+        ))]
         {
             match X64_V2_CACHE.load(Ordering::Relaxed) {
                 // SAFETY: 2 is only ever stored by x64_v2_detect()
@@ -528,15 +558,28 @@ impl X64V2Token {
         }
     }
 }
-#[cfg(not(all(
-    target_feature = "sse3",
-    target_feature = "ssse3",
-    target_feature = "sse4.1",
-    target_feature = "sse4.2",
-    target_feature = "popcnt",
-    target_feature = "cmpxchg16b",
-    not(feature = "testable_dispatch")
-)))]
+#[cfg(all(
+    not(all(
+        target_feature = "sse3",
+        target_feature = "ssse3",
+        target_feature = "sse4.1",
+        target_feature = "sse4.2",
+        target_feature = "popcnt",
+        target_feature = "cmpxchg16b",
+        not(feature = "testable_dispatch")
+    )),
+    not(all(
+        not(feature = "std"),
+        not(all(
+            target_feature = "sse3",
+            target_feature = "ssse3",
+            target_feature = "sse4.1",
+            target_feature = "sse4.2",
+            target_feature = "popcnt",
+            target_feature = "cmpxchg16b"
+        ))
+    ))
+))]
 #[cold]
 #[inline(never)]
 fn x64_v2_detect() -> Option<X64V2Token> {
@@ -644,18 +687,52 @@ impl SimdToken for X64CryptoToken {
             Some(unsafe { Self::from_context() })
         }
 
+        // No std runtime detector and not compile-time enabled: fold directly to None
+        // so no_std builds dead-strip unreachable SIMD kernels and cache/detect code.
+        #[cfg(all(
+            not(feature = "std"),
+            not(all(
+                target_feature = "sse3",
+                target_feature = "ssse3",
+                target_feature = "sse4.1",
+                target_feature = "sse4.2",
+                target_feature = "popcnt",
+                target_feature = "cmpxchg16b",
+                target_feature = "pclmulqdq",
+                target_feature = "aes"
+            ))
+        ))]
+        {
+            None
+        }
+
         // Runtime path with caching
-        #[cfg(not(all(
-            target_feature = "sse3",
-            target_feature = "ssse3",
-            target_feature = "sse4.1",
-            target_feature = "sse4.2",
-            target_feature = "popcnt",
-            target_feature = "cmpxchg16b",
-            target_feature = "pclmulqdq",
-            target_feature = "aes",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(all(
+                target_feature = "sse3",
+                target_feature = "ssse3",
+                target_feature = "sse4.1",
+                target_feature = "sse4.2",
+                target_feature = "popcnt",
+                target_feature = "cmpxchg16b",
+                target_feature = "pclmulqdq",
+                target_feature = "aes",
+                not(feature = "testable_dispatch")
+            )),
+            not(all(
+                not(feature = "std"),
+                not(all(
+                    target_feature = "sse3",
+                    target_feature = "ssse3",
+                    target_feature = "sse4.1",
+                    target_feature = "sse4.2",
+                    target_feature = "popcnt",
+                    target_feature = "cmpxchg16b",
+                    target_feature = "pclmulqdq",
+                    target_feature = "aes"
+                ))
+            ))
+        ))]
         {
             match X64_CRYPTO_CACHE.load(Ordering::Relaxed) {
                 // SAFETY: 2 is only ever stored by x64_crypto_detect()
@@ -865,17 +942,32 @@ impl X64CryptoToken {
         }
     }
 }
-#[cfg(not(all(
-    target_feature = "sse3",
-    target_feature = "ssse3",
-    target_feature = "sse4.1",
-    target_feature = "sse4.2",
-    target_feature = "popcnt",
-    target_feature = "cmpxchg16b",
-    target_feature = "pclmulqdq",
-    target_feature = "aes",
-    not(feature = "testable_dispatch")
-)))]
+#[cfg(all(
+    not(all(
+        target_feature = "sse3",
+        target_feature = "ssse3",
+        target_feature = "sse4.1",
+        target_feature = "sse4.2",
+        target_feature = "popcnt",
+        target_feature = "cmpxchg16b",
+        target_feature = "pclmulqdq",
+        target_feature = "aes",
+        not(feature = "testable_dispatch")
+    )),
+    not(all(
+        not(feature = "std"),
+        not(all(
+            target_feature = "sse3",
+            target_feature = "ssse3",
+            target_feature = "sse4.1",
+            target_feature = "sse4.2",
+            target_feature = "popcnt",
+            target_feature = "cmpxchg16b",
+            target_feature = "pclmulqdq",
+            target_feature = "aes"
+        ))
+    ))
+))]
 #[cold]
 #[inline(never)]
 fn x64_crypto_detect() -> Option<X64CryptoToken> {
@@ -1000,24 +1092,70 @@ impl SimdToken for X64V3Token {
             Some(unsafe { Self::from_context() })
         }
 
+        // No std runtime detector and not compile-time enabled: fold directly to None
+        // so no_std builds dead-strip unreachable SIMD kernels and cache/detect code.
+        #[cfg(all(
+            not(feature = "std"),
+            not(all(
+                target_feature = "sse3",
+                target_feature = "ssse3",
+                target_feature = "sse4.1",
+                target_feature = "sse4.2",
+                target_feature = "popcnt",
+                target_feature = "cmpxchg16b",
+                target_feature = "avx",
+                target_feature = "avx2",
+                target_feature = "fma",
+                target_feature = "bmi1",
+                target_feature = "bmi2",
+                target_feature = "f16c",
+                target_feature = "lzcnt",
+                target_feature = "movbe"
+            ))
+        ))]
+        {
+            None
+        }
+
         // Runtime path with caching
-        #[cfg(not(all(
-            target_feature = "sse3",
-            target_feature = "ssse3",
-            target_feature = "sse4.1",
-            target_feature = "sse4.2",
-            target_feature = "popcnt",
-            target_feature = "cmpxchg16b",
-            target_feature = "avx",
-            target_feature = "avx2",
-            target_feature = "fma",
-            target_feature = "bmi1",
-            target_feature = "bmi2",
-            target_feature = "f16c",
-            target_feature = "lzcnt",
-            target_feature = "movbe",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(all(
+                target_feature = "sse3",
+                target_feature = "ssse3",
+                target_feature = "sse4.1",
+                target_feature = "sse4.2",
+                target_feature = "popcnt",
+                target_feature = "cmpxchg16b",
+                target_feature = "avx",
+                target_feature = "avx2",
+                target_feature = "fma",
+                target_feature = "bmi1",
+                target_feature = "bmi2",
+                target_feature = "f16c",
+                target_feature = "lzcnt",
+                target_feature = "movbe",
+                not(feature = "testable_dispatch")
+            )),
+            not(all(
+                not(feature = "std"),
+                not(all(
+                    target_feature = "sse3",
+                    target_feature = "ssse3",
+                    target_feature = "sse4.1",
+                    target_feature = "sse4.2",
+                    target_feature = "popcnt",
+                    target_feature = "cmpxchg16b",
+                    target_feature = "avx",
+                    target_feature = "avx2",
+                    target_feature = "fma",
+                    target_feature = "bmi1",
+                    target_feature = "bmi2",
+                    target_feature = "f16c",
+                    target_feature = "lzcnt",
+                    target_feature = "movbe"
+                ))
+            ))
+        ))]
         {
             match X64_V3_CACHE.load(Ordering::Relaxed) {
                 // SAFETY: 2 is only ever stored by x64_v3_detect()
@@ -1255,23 +1393,44 @@ impl X64V3Token {
         }
     }
 }
-#[cfg(not(all(
-    target_feature = "sse3",
-    target_feature = "ssse3",
-    target_feature = "sse4.1",
-    target_feature = "sse4.2",
-    target_feature = "popcnt",
-    target_feature = "cmpxchg16b",
-    target_feature = "avx",
-    target_feature = "avx2",
-    target_feature = "fma",
-    target_feature = "bmi1",
-    target_feature = "bmi2",
-    target_feature = "f16c",
-    target_feature = "lzcnt",
-    target_feature = "movbe",
-    not(feature = "testable_dispatch")
-)))]
+#[cfg(all(
+    not(all(
+        target_feature = "sse3",
+        target_feature = "ssse3",
+        target_feature = "sse4.1",
+        target_feature = "sse4.2",
+        target_feature = "popcnt",
+        target_feature = "cmpxchg16b",
+        target_feature = "avx",
+        target_feature = "avx2",
+        target_feature = "fma",
+        target_feature = "bmi1",
+        target_feature = "bmi2",
+        target_feature = "f16c",
+        target_feature = "lzcnt",
+        target_feature = "movbe",
+        not(feature = "testable_dispatch")
+    )),
+    not(all(
+        not(feature = "std"),
+        not(all(
+            target_feature = "sse3",
+            target_feature = "ssse3",
+            target_feature = "sse4.1",
+            target_feature = "sse4.2",
+            target_feature = "popcnt",
+            target_feature = "cmpxchg16b",
+            target_feature = "avx",
+            target_feature = "avx2",
+            target_feature = "fma",
+            target_feature = "bmi1",
+            target_feature = "bmi2",
+            target_feature = "f16c",
+            target_feature = "lzcnt",
+            target_feature = "movbe"
+        ))
+    ))
+))]
 #[cold]
 #[inline(never)]
 fn x64_v3_detect() -> Option<X64V3Token> {
@@ -1416,28 +1575,82 @@ impl SimdToken for X64V3CryptoToken {
             Some(unsafe { Self::from_context() })
         }
 
+        // No std runtime detector and not compile-time enabled: fold directly to None
+        // so no_std builds dead-strip unreachable SIMD kernels and cache/detect code.
+        #[cfg(all(
+            not(feature = "std"),
+            not(all(
+                target_feature = "sse3",
+                target_feature = "ssse3",
+                target_feature = "sse4.1",
+                target_feature = "sse4.2",
+                target_feature = "popcnt",
+                target_feature = "cmpxchg16b",
+                target_feature = "avx",
+                target_feature = "avx2",
+                target_feature = "fma",
+                target_feature = "bmi1",
+                target_feature = "bmi2",
+                target_feature = "f16c",
+                target_feature = "lzcnt",
+                target_feature = "movbe",
+                target_feature = "pclmulqdq",
+                target_feature = "aes",
+                target_feature = "vpclmulqdq",
+                target_feature = "vaes"
+            ))
+        ))]
+        {
+            None
+        }
+
         // Runtime path with caching
-        #[cfg(not(all(
-            target_feature = "sse3",
-            target_feature = "ssse3",
-            target_feature = "sse4.1",
-            target_feature = "sse4.2",
-            target_feature = "popcnt",
-            target_feature = "cmpxchg16b",
-            target_feature = "avx",
-            target_feature = "avx2",
-            target_feature = "fma",
-            target_feature = "bmi1",
-            target_feature = "bmi2",
-            target_feature = "f16c",
-            target_feature = "lzcnt",
-            target_feature = "movbe",
-            target_feature = "pclmulqdq",
-            target_feature = "aes",
-            target_feature = "vpclmulqdq",
-            target_feature = "vaes",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(all(
+                target_feature = "sse3",
+                target_feature = "ssse3",
+                target_feature = "sse4.1",
+                target_feature = "sse4.2",
+                target_feature = "popcnt",
+                target_feature = "cmpxchg16b",
+                target_feature = "avx",
+                target_feature = "avx2",
+                target_feature = "fma",
+                target_feature = "bmi1",
+                target_feature = "bmi2",
+                target_feature = "f16c",
+                target_feature = "lzcnt",
+                target_feature = "movbe",
+                target_feature = "pclmulqdq",
+                target_feature = "aes",
+                target_feature = "vpclmulqdq",
+                target_feature = "vaes",
+                not(feature = "testable_dispatch")
+            )),
+            not(all(
+                not(feature = "std"),
+                not(all(
+                    target_feature = "sse3",
+                    target_feature = "ssse3",
+                    target_feature = "sse4.1",
+                    target_feature = "sse4.2",
+                    target_feature = "popcnt",
+                    target_feature = "cmpxchg16b",
+                    target_feature = "avx",
+                    target_feature = "avx2",
+                    target_feature = "fma",
+                    target_feature = "bmi1",
+                    target_feature = "bmi2",
+                    target_feature = "f16c",
+                    target_feature = "lzcnt",
+                    target_feature = "movbe",
+                    target_feature = "pclmulqdq",
+                    target_feature = "aes",
+                    target_feature = "vpclmulqdq",
+                    target_feature = "vaes"
+                ))
+            ))
+        ))]
         {
             match X64_V3_CRYPTO_CACHE.load(Ordering::Relaxed) {
                 // SAFETY: 2 is only ever stored by x64_v3_crypto_detect()
@@ -1702,27 +1915,52 @@ impl X64V3CryptoToken {
         }
     }
 }
-#[cfg(not(all(
-    target_feature = "sse3",
-    target_feature = "ssse3",
-    target_feature = "sse4.1",
-    target_feature = "sse4.2",
-    target_feature = "popcnt",
-    target_feature = "cmpxchg16b",
-    target_feature = "avx",
-    target_feature = "avx2",
-    target_feature = "fma",
-    target_feature = "bmi1",
-    target_feature = "bmi2",
-    target_feature = "f16c",
-    target_feature = "lzcnt",
-    target_feature = "movbe",
-    target_feature = "pclmulqdq",
-    target_feature = "aes",
-    target_feature = "vpclmulqdq",
-    target_feature = "vaes",
-    not(feature = "testable_dispatch")
-)))]
+#[cfg(all(
+    not(all(
+        target_feature = "sse3",
+        target_feature = "ssse3",
+        target_feature = "sse4.1",
+        target_feature = "sse4.2",
+        target_feature = "popcnt",
+        target_feature = "cmpxchg16b",
+        target_feature = "avx",
+        target_feature = "avx2",
+        target_feature = "fma",
+        target_feature = "bmi1",
+        target_feature = "bmi2",
+        target_feature = "f16c",
+        target_feature = "lzcnt",
+        target_feature = "movbe",
+        target_feature = "pclmulqdq",
+        target_feature = "aes",
+        target_feature = "vpclmulqdq",
+        target_feature = "vaes",
+        not(feature = "testable_dispatch")
+    )),
+    not(all(
+        not(feature = "std"),
+        not(all(
+            target_feature = "sse3",
+            target_feature = "ssse3",
+            target_feature = "sse4.1",
+            target_feature = "sse4.2",
+            target_feature = "popcnt",
+            target_feature = "cmpxchg16b",
+            target_feature = "avx",
+            target_feature = "avx2",
+            target_feature = "fma",
+            target_feature = "bmi1",
+            target_feature = "bmi2",
+            target_feature = "f16c",
+            target_feature = "lzcnt",
+            target_feature = "movbe",
+            target_feature = "pclmulqdq",
+            target_feature = "aes",
+            target_feature = "vpclmulqdq",
+            target_feature = "vaes"
+        ))
+    ))
+))]
 #[cold]
 #[inline(never)]
 fn x64_v3_crypto_detect() -> Option<X64V3CryptoToken> {
@@ -1880,29 +2118,85 @@ impl SimdToken for X64V3GfniCryptoToken {
             Some(unsafe { Self::from_context() })
         }
 
+        // No std runtime detector and not compile-time enabled: fold directly to None
+        // so no_std builds dead-strip unreachable SIMD kernels and cache/detect code.
+        #[cfg(all(
+            not(feature = "std"),
+            not(all(
+                target_feature = "sse3",
+                target_feature = "ssse3",
+                target_feature = "sse4.1",
+                target_feature = "sse4.2",
+                target_feature = "popcnt",
+                target_feature = "cmpxchg16b",
+                target_feature = "avx",
+                target_feature = "avx2",
+                target_feature = "fma",
+                target_feature = "bmi1",
+                target_feature = "bmi2",
+                target_feature = "f16c",
+                target_feature = "lzcnt",
+                target_feature = "movbe",
+                target_feature = "pclmulqdq",
+                target_feature = "aes",
+                target_feature = "vpclmulqdq",
+                target_feature = "vaes",
+                target_feature = "gfni"
+            ))
+        ))]
+        {
+            None
+        }
+
         // Runtime path with caching
-        #[cfg(not(all(
-            target_feature = "sse3",
-            target_feature = "ssse3",
-            target_feature = "sse4.1",
-            target_feature = "sse4.2",
-            target_feature = "popcnt",
-            target_feature = "cmpxchg16b",
-            target_feature = "avx",
-            target_feature = "avx2",
-            target_feature = "fma",
-            target_feature = "bmi1",
-            target_feature = "bmi2",
-            target_feature = "f16c",
-            target_feature = "lzcnt",
-            target_feature = "movbe",
-            target_feature = "pclmulqdq",
-            target_feature = "aes",
-            target_feature = "vpclmulqdq",
-            target_feature = "vaes",
-            target_feature = "gfni",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(all(
+                target_feature = "sse3",
+                target_feature = "ssse3",
+                target_feature = "sse4.1",
+                target_feature = "sse4.2",
+                target_feature = "popcnt",
+                target_feature = "cmpxchg16b",
+                target_feature = "avx",
+                target_feature = "avx2",
+                target_feature = "fma",
+                target_feature = "bmi1",
+                target_feature = "bmi2",
+                target_feature = "f16c",
+                target_feature = "lzcnt",
+                target_feature = "movbe",
+                target_feature = "pclmulqdq",
+                target_feature = "aes",
+                target_feature = "vpclmulqdq",
+                target_feature = "vaes",
+                target_feature = "gfni",
+                not(feature = "testable_dispatch")
+            )),
+            not(all(
+                not(feature = "std"),
+                not(all(
+                    target_feature = "sse3",
+                    target_feature = "ssse3",
+                    target_feature = "sse4.1",
+                    target_feature = "sse4.2",
+                    target_feature = "popcnt",
+                    target_feature = "cmpxchg16b",
+                    target_feature = "avx",
+                    target_feature = "avx2",
+                    target_feature = "fma",
+                    target_feature = "bmi1",
+                    target_feature = "bmi2",
+                    target_feature = "f16c",
+                    target_feature = "lzcnt",
+                    target_feature = "movbe",
+                    target_feature = "pclmulqdq",
+                    target_feature = "aes",
+                    target_feature = "vpclmulqdq",
+                    target_feature = "vaes",
+                    target_feature = "gfni"
+                ))
+            ))
+        ))]
         {
             match X64_V3_GFNI_CRYPTO_CACHE.load(Ordering::Relaxed) {
                 // SAFETY: 2 is only ever stored by x64_v3_gfni_crypto_detect()
@@ -2178,28 +2472,54 @@ impl X64V3GfniCryptoToken {
         }
     }
 }
-#[cfg(not(all(
-    target_feature = "sse3",
-    target_feature = "ssse3",
-    target_feature = "sse4.1",
-    target_feature = "sse4.2",
-    target_feature = "popcnt",
-    target_feature = "cmpxchg16b",
-    target_feature = "avx",
-    target_feature = "avx2",
-    target_feature = "fma",
-    target_feature = "bmi1",
-    target_feature = "bmi2",
-    target_feature = "f16c",
-    target_feature = "lzcnt",
-    target_feature = "movbe",
-    target_feature = "pclmulqdq",
-    target_feature = "aes",
-    target_feature = "vpclmulqdq",
-    target_feature = "vaes",
-    target_feature = "gfni",
-    not(feature = "testable_dispatch")
-)))]
+#[cfg(all(
+    not(all(
+        target_feature = "sse3",
+        target_feature = "ssse3",
+        target_feature = "sse4.1",
+        target_feature = "sse4.2",
+        target_feature = "popcnt",
+        target_feature = "cmpxchg16b",
+        target_feature = "avx",
+        target_feature = "avx2",
+        target_feature = "fma",
+        target_feature = "bmi1",
+        target_feature = "bmi2",
+        target_feature = "f16c",
+        target_feature = "lzcnt",
+        target_feature = "movbe",
+        target_feature = "pclmulqdq",
+        target_feature = "aes",
+        target_feature = "vpclmulqdq",
+        target_feature = "vaes",
+        target_feature = "gfni",
+        not(feature = "testable_dispatch")
+    )),
+    not(all(
+        not(feature = "std"),
+        not(all(
+            target_feature = "sse3",
+            target_feature = "ssse3",
+            target_feature = "sse4.1",
+            target_feature = "sse4.2",
+            target_feature = "popcnt",
+            target_feature = "cmpxchg16b",
+            target_feature = "avx",
+            target_feature = "avx2",
+            target_feature = "fma",
+            target_feature = "bmi1",
+            target_feature = "bmi2",
+            target_feature = "f16c",
+            target_feature = "lzcnt",
+            target_feature = "movbe",
+            target_feature = "pclmulqdq",
+            target_feature = "aes",
+            target_feature = "vpclmulqdq",
+            target_feature = "vaes",
+            target_feature = "gfni"
+        ))
+    ))
+))]
 #[cold]
 #[inline(never)]
 fn x64_v3_gfni_crypto_detect() -> Option<X64V3GfniCryptoToken> {
@@ -2366,32 +2686,94 @@ impl SimdToken for X64V3VnniToken {
             Some(unsafe { Self::from_context() })
         }
 
+        // No std runtime detector and not compile-time enabled: fold directly to None
+        // so no_std builds dead-strip unreachable SIMD kernels and cache/detect code.
+        #[cfg(all(
+            not(feature = "std"),
+            not(all(
+                target_feature = "sse3",
+                target_feature = "ssse3",
+                target_feature = "sse4.1",
+                target_feature = "sse4.2",
+                target_feature = "popcnt",
+                target_feature = "cmpxchg16b",
+                target_feature = "avx",
+                target_feature = "avx2",
+                target_feature = "fma",
+                target_feature = "bmi1",
+                target_feature = "bmi2",
+                target_feature = "f16c",
+                target_feature = "lzcnt",
+                target_feature = "movbe",
+                target_feature = "pclmulqdq",
+                target_feature = "aes",
+                target_feature = "vpclmulqdq",
+                target_feature = "vaes",
+                target_feature = "gfni",
+                target_feature = "avxvnni",
+                target_feature = "adx",
+                target_feature = "sha"
+            ))
+        ))]
+        {
+            None
+        }
+
         // Runtime path with caching
-        #[cfg(not(all(
-            target_feature = "sse3",
-            target_feature = "ssse3",
-            target_feature = "sse4.1",
-            target_feature = "sse4.2",
-            target_feature = "popcnt",
-            target_feature = "cmpxchg16b",
-            target_feature = "avx",
-            target_feature = "avx2",
-            target_feature = "fma",
-            target_feature = "bmi1",
-            target_feature = "bmi2",
-            target_feature = "f16c",
-            target_feature = "lzcnt",
-            target_feature = "movbe",
-            target_feature = "pclmulqdq",
-            target_feature = "aes",
-            target_feature = "vpclmulqdq",
-            target_feature = "vaes",
-            target_feature = "gfni",
-            target_feature = "avxvnni",
-            target_feature = "adx",
-            target_feature = "sha",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(all(
+                target_feature = "sse3",
+                target_feature = "ssse3",
+                target_feature = "sse4.1",
+                target_feature = "sse4.2",
+                target_feature = "popcnt",
+                target_feature = "cmpxchg16b",
+                target_feature = "avx",
+                target_feature = "avx2",
+                target_feature = "fma",
+                target_feature = "bmi1",
+                target_feature = "bmi2",
+                target_feature = "f16c",
+                target_feature = "lzcnt",
+                target_feature = "movbe",
+                target_feature = "pclmulqdq",
+                target_feature = "aes",
+                target_feature = "vpclmulqdq",
+                target_feature = "vaes",
+                target_feature = "gfni",
+                target_feature = "avxvnni",
+                target_feature = "adx",
+                target_feature = "sha",
+                not(feature = "testable_dispatch")
+            )),
+            not(all(
+                not(feature = "std"),
+                not(all(
+                    target_feature = "sse3",
+                    target_feature = "ssse3",
+                    target_feature = "sse4.1",
+                    target_feature = "sse4.2",
+                    target_feature = "popcnt",
+                    target_feature = "cmpxchg16b",
+                    target_feature = "avx",
+                    target_feature = "avx2",
+                    target_feature = "fma",
+                    target_feature = "bmi1",
+                    target_feature = "bmi2",
+                    target_feature = "f16c",
+                    target_feature = "lzcnt",
+                    target_feature = "movbe",
+                    target_feature = "pclmulqdq",
+                    target_feature = "aes",
+                    target_feature = "vpclmulqdq",
+                    target_feature = "vaes",
+                    target_feature = "gfni",
+                    target_feature = "avxvnni",
+                    target_feature = "adx",
+                    target_feature = "sha"
+                ))
+            ))
+        ))]
         {
             match X64_V3_VNNI_CACHE.load(Ordering::Relaxed) {
                 // SAFETY: 2 is only ever stored by x64_v3_vnni_detect()
@@ -2681,31 +3063,60 @@ impl X64V3VnniToken {
         }
     }
 }
-#[cfg(not(all(
-    target_feature = "sse3",
-    target_feature = "ssse3",
-    target_feature = "sse4.1",
-    target_feature = "sse4.2",
-    target_feature = "popcnt",
-    target_feature = "cmpxchg16b",
-    target_feature = "avx",
-    target_feature = "avx2",
-    target_feature = "fma",
-    target_feature = "bmi1",
-    target_feature = "bmi2",
-    target_feature = "f16c",
-    target_feature = "lzcnt",
-    target_feature = "movbe",
-    target_feature = "pclmulqdq",
-    target_feature = "aes",
-    target_feature = "vpclmulqdq",
-    target_feature = "vaes",
-    target_feature = "gfni",
-    target_feature = "avxvnni",
-    target_feature = "adx",
-    target_feature = "sha",
-    not(feature = "testable_dispatch")
-)))]
+#[cfg(all(
+    not(all(
+        target_feature = "sse3",
+        target_feature = "ssse3",
+        target_feature = "sse4.1",
+        target_feature = "sse4.2",
+        target_feature = "popcnt",
+        target_feature = "cmpxchg16b",
+        target_feature = "avx",
+        target_feature = "avx2",
+        target_feature = "fma",
+        target_feature = "bmi1",
+        target_feature = "bmi2",
+        target_feature = "f16c",
+        target_feature = "lzcnt",
+        target_feature = "movbe",
+        target_feature = "pclmulqdq",
+        target_feature = "aes",
+        target_feature = "vpclmulqdq",
+        target_feature = "vaes",
+        target_feature = "gfni",
+        target_feature = "avxvnni",
+        target_feature = "adx",
+        target_feature = "sha",
+        not(feature = "testable_dispatch")
+    )),
+    not(all(
+        not(feature = "std"),
+        not(all(
+            target_feature = "sse3",
+            target_feature = "ssse3",
+            target_feature = "sse4.1",
+            target_feature = "sse4.2",
+            target_feature = "popcnt",
+            target_feature = "cmpxchg16b",
+            target_feature = "avx",
+            target_feature = "avx2",
+            target_feature = "fma",
+            target_feature = "bmi1",
+            target_feature = "bmi2",
+            target_feature = "f16c",
+            target_feature = "lzcnt",
+            target_feature = "movbe",
+            target_feature = "pclmulqdq",
+            target_feature = "aes",
+            target_feature = "vpclmulqdq",
+            target_feature = "vaes",
+            target_feature = "gfni",
+            target_feature = "avxvnni",
+            target_feature = "adx",
+            target_feature = "sha"
+        ))
+    ))
+))]
 #[cold]
 #[inline(never)]
 fn x64_v3_vnni_detect() -> Option<X64V3VnniToken> {
@@ -2866,31 +3277,91 @@ impl SimdToken for X64V4Token {
             Some(unsafe { Self::from_context() })
         }
 
+        // No std runtime detector and not compile-time enabled: fold directly to None
+        // so no_std builds dead-strip unreachable SIMD kernels and cache/detect code.
+        #[cfg(all(
+            not(feature = "std"),
+            not(all(
+                target_feature = "sse3",
+                target_feature = "ssse3",
+                target_feature = "sse4.1",
+                target_feature = "sse4.2",
+                target_feature = "popcnt",
+                target_feature = "cmpxchg16b",
+                target_feature = "avx",
+                target_feature = "avx2",
+                target_feature = "fma",
+                target_feature = "bmi1",
+                target_feature = "bmi2",
+                target_feature = "f16c",
+                target_feature = "lzcnt",
+                target_feature = "movbe",
+                target_feature = "pclmulqdq",
+                target_feature = "aes",
+                target_feature = "avx512f",
+                target_feature = "avx512bw",
+                target_feature = "avx512cd",
+                target_feature = "avx512dq",
+                target_feature = "avx512vl"
+            ))
+        ))]
+        {
+            None
+        }
+
         // Runtime path with caching
-        #[cfg(not(all(
-            target_feature = "sse3",
-            target_feature = "ssse3",
-            target_feature = "sse4.1",
-            target_feature = "sse4.2",
-            target_feature = "popcnt",
-            target_feature = "cmpxchg16b",
-            target_feature = "avx",
-            target_feature = "avx2",
-            target_feature = "fma",
-            target_feature = "bmi1",
-            target_feature = "bmi2",
-            target_feature = "f16c",
-            target_feature = "lzcnt",
-            target_feature = "movbe",
-            target_feature = "pclmulqdq",
-            target_feature = "aes",
-            target_feature = "avx512f",
-            target_feature = "avx512bw",
-            target_feature = "avx512cd",
-            target_feature = "avx512dq",
-            target_feature = "avx512vl",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(all(
+                target_feature = "sse3",
+                target_feature = "ssse3",
+                target_feature = "sse4.1",
+                target_feature = "sse4.2",
+                target_feature = "popcnt",
+                target_feature = "cmpxchg16b",
+                target_feature = "avx",
+                target_feature = "avx2",
+                target_feature = "fma",
+                target_feature = "bmi1",
+                target_feature = "bmi2",
+                target_feature = "f16c",
+                target_feature = "lzcnt",
+                target_feature = "movbe",
+                target_feature = "pclmulqdq",
+                target_feature = "aes",
+                target_feature = "avx512f",
+                target_feature = "avx512bw",
+                target_feature = "avx512cd",
+                target_feature = "avx512dq",
+                target_feature = "avx512vl",
+                not(feature = "testable_dispatch")
+            )),
+            not(all(
+                not(feature = "std"),
+                not(all(
+                    target_feature = "sse3",
+                    target_feature = "ssse3",
+                    target_feature = "sse4.1",
+                    target_feature = "sse4.2",
+                    target_feature = "popcnt",
+                    target_feature = "cmpxchg16b",
+                    target_feature = "avx",
+                    target_feature = "avx2",
+                    target_feature = "fma",
+                    target_feature = "bmi1",
+                    target_feature = "bmi2",
+                    target_feature = "f16c",
+                    target_feature = "lzcnt",
+                    target_feature = "movbe",
+                    target_feature = "pclmulqdq",
+                    target_feature = "aes",
+                    target_feature = "avx512f",
+                    target_feature = "avx512bw",
+                    target_feature = "avx512cd",
+                    target_feature = "avx512dq",
+                    target_feature = "avx512vl"
+                ))
+            ))
+        ))]
         {
             match X64_V4_CACHE.load(Ordering::Relaxed) {
                 // SAFETY: 2 is only ever stored by x64_v4_detect()
@@ -3164,30 +3635,58 @@ impl X64V4Token {
         }
     }
 }
-#[cfg(not(all(
-    target_feature = "sse3",
-    target_feature = "ssse3",
-    target_feature = "sse4.1",
-    target_feature = "sse4.2",
-    target_feature = "popcnt",
-    target_feature = "cmpxchg16b",
-    target_feature = "avx",
-    target_feature = "avx2",
-    target_feature = "fma",
-    target_feature = "bmi1",
-    target_feature = "bmi2",
-    target_feature = "f16c",
-    target_feature = "lzcnt",
-    target_feature = "movbe",
-    target_feature = "pclmulqdq",
-    target_feature = "aes",
-    target_feature = "avx512f",
-    target_feature = "avx512bw",
-    target_feature = "avx512cd",
-    target_feature = "avx512dq",
-    target_feature = "avx512vl",
-    not(feature = "testable_dispatch")
-)))]
+#[cfg(all(
+    not(all(
+        target_feature = "sse3",
+        target_feature = "ssse3",
+        target_feature = "sse4.1",
+        target_feature = "sse4.2",
+        target_feature = "popcnt",
+        target_feature = "cmpxchg16b",
+        target_feature = "avx",
+        target_feature = "avx2",
+        target_feature = "fma",
+        target_feature = "bmi1",
+        target_feature = "bmi2",
+        target_feature = "f16c",
+        target_feature = "lzcnt",
+        target_feature = "movbe",
+        target_feature = "pclmulqdq",
+        target_feature = "aes",
+        target_feature = "avx512f",
+        target_feature = "avx512bw",
+        target_feature = "avx512cd",
+        target_feature = "avx512dq",
+        target_feature = "avx512vl",
+        not(feature = "testable_dispatch")
+    )),
+    not(all(
+        not(feature = "std"),
+        not(all(
+            target_feature = "sse3",
+            target_feature = "ssse3",
+            target_feature = "sse4.1",
+            target_feature = "sse4.2",
+            target_feature = "popcnt",
+            target_feature = "cmpxchg16b",
+            target_feature = "avx",
+            target_feature = "avx2",
+            target_feature = "fma",
+            target_feature = "bmi1",
+            target_feature = "bmi2",
+            target_feature = "f16c",
+            target_feature = "lzcnt",
+            target_feature = "movbe",
+            target_feature = "pclmulqdq",
+            target_feature = "aes",
+            target_feature = "avx512f",
+            target_feature = "avx512bw",
+            target_feature = "avx512cd",
+            target_feature = "avx512dq",
+            target_feature = "avx512vl"
+        ))
+    ))
+))]
 #[cold]
 #[inline(never)]
 fn x64_v4_detect() -> Option<X64V4Token> {
@@ -3375,40 +3874,118 @@ impl SimdToken for X64V4xToken {
             Some(unsafe { Self::from_context() })
         }
 
+        // No std runtime detector and not compile-time enabled: fold directly to None
+        // so no_std builds dead-strip unreachable SIMD kernels and cache/detect code.
+        #[cfg(all(
+            not(feature = "std"),
+            not(all(
+                target_feature = "sse3",
+                target_feature = "ssse3",
+                target_feature = "sse4.1",
+                target_feature = "sse4.2",
+                target_feature = "popcnt",
+                target_feature = "cmpxchg16b",
+                target_feature = "avx",
+                target_feature = "avx2",
+                target_feature = "fma",
+                target_feature = "bmi1",
+                target_feature = "bmi2",
+                target_feature = "f16c",
+                target_feature = "lzcnt",
+                target_feature = "movbe",
+                target_feature = "pclmulqdq",
+                target_feature = "aes",
+                target_feature = "avx512f",
+                target_feature = "avx512bw",
+                target_feature = "avx512cd",
+                target_feature = "avx512dq",
+                target_feature = "avx512vl",
+                target_feature = "avx512vpopcntdq",
+                target_feature = "avx512ifma",
+                target_feature = "avx512vbmi",
+                target_feature = "avx512vbmi2",
+                target_feature = "avx512bitalg",
+                target_feature = "avx512vnni",
+                target_feature = "vpclmulqdq",
+                target_feature = "gfni",
+                target_feature = "vaes"
+            ))
+        ))]
+        {
+            None
+        }
+
         // Runtime path with caching
-        #[cfg(not(all(
-            target_feature = "sse3",
-            target_feature = "ssse3",
-            target_feature = "sse4.1",
-            target_feature = "sse4.2",
-            target_feature = "popcnt",
-            target_feature = "cmpxchg16b",
-            target_feature = "avx",
-            target_feature = "avx2",
-            target_feature = "fma",
-            target_feature = "bmi1",
-            target_feature = "bmi2",
-            target_feature = "f16c",
-            target_feature = "lzcnt",
-            target_feature = "movbe",
-            target_feature = "pclmulqdq",
-            target_feature = "aes",
-            target_feature = "avx512f",
-            target_feature = "avx512bw",
-            target_feature = "avx512cd",
-            target_feature = "avx512dq",
-            target_feature = "avx512vl",
-            target_feature = "avx512vpopcntdq",
-            target_feature = "avx512ifma",
-            target_feature = "avx512vbmi",
-            target_feature = "avx512vbmi2",
-            target_feature = "avx512bitalg",
-            target_feature = "avx512vnni",
-            target_feature = "vpclmulqdq",
-            target_feature = "gfni",
-            target_feature = "vaes",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(all(
+                target_feature = "sse3",
+                target_feature = "ssse3",
+                target_feature = "sse4.1",
+                target_feature = "sse4.2",
+                target_feature = "popcnt",
+                target_feature = "cmpxchg16b",
+                target_feature = "avx",
+                target_feature = "avx2",
+                target_feature = "fma",
+                target_feature = "bmi1",
+                target_feature = "bmi2",
+                target_feature = "f16c",
+                target_feature = "lzcnt",
+                target_feature = "movbe",
+                target_feature = "pclmulqdq",
+                target_feature = "aes",
+                target_feature = "avx512f",
+                target_feature = "avx512bw",
+                target_feature = "avx512cd",
+                target_feature = "avx512dq",
+                target_feature = "avx512vl",
+                target_feature = "avx512vpopcntdq",
+                target_feature = "avx512ifma",
+                target_feature = "avx512vbmi",
+                target_feature = "avx512vbmi2",
+                target_feature = "avx512bitalg",
+                target_feature = "avx512vnni",
+                target_feature = "vpclmulqdq",
+                target_feature = "gfni",
+                target_feature = "vaes",
+                not(feature = "testable_dispatch")
+            )),
+            not(all(
+                not(feature = "std"),
+                not(all(
+                    target_feature = "sse3",
+                    target_feature = "ssse3",
+                    target_feature = "sse4.1",
+                    target_feature = "sse4.2",
+                    target_feature = "popcnt",
+                    target_feature = "cmpxchg16b",
+                    target_feature = "avx",
+                    target_feature = "avx2",
+                    target_feature = "fma",
+                    target_feature = "bmi1",
+                    target_feature = "bmi2",
+                    target_feature = "f16c",
+                    target_feature = "lzcnt",
+                    target_feature = "movbe",
+                    target_feature = "pclmulqdq",
+                    target_feature = "aes",
+                    target_feature = "avx512f",
+                    target_feature = "avx512bw",
+                    target_feature = "avx512cd",
+                    target_feature = "avx512dq",
+                    target_feature = "avx512vl",
+                    target_feature = "avx512vpopcntdq",
+                    target_feature = "avx512ifma",
+                    target_feature = "avx512vbmi",
+                    target_feature = "avx512vbmi2",
+                    target_feature = "avx512bitalg",
+                    target_feature = "avx512vnni",
+                    target_feature = "vpclmulqdq",
+                    target_feature = "gfni",
+                    target_feature = "vaes"
+                ))
+            ))
+        ))]
         {
             match X64_V4X_CACHE.load(Ordering::Relaxed) {
                 // SAFETY: 2 is only ever stored by x64_v4x_detect()
@@ -3748,39 +4325,76 @@ impl X64V4xToken {
         }
     }
 }
-#[cfg(not(all(
-    target_feature = "sse3",
-    target_feature = "ssse3",
-    target_feature = "sse4.1",
-    target_feature = "sse4.2",
-    target_feature = "popcnt",
-    target_feature = "cmpxchg16b",
-    target_feature = "avx",
-    target_feature = "avx2",
-    target_feature = "fma",
-    target_feature = "bmi1",
-    target_feature = "bmi2",
-    target_feature = "f16c",
-    target_feature = "lzcnt",
-    target_feature = "movbe",
-    target_feature = "pclmulqdq",
-    target_feature = "aes",
-    target_feature = "avx512f",
-    target_feature = "avx512bw",
-    target_feature = "avx512cd",
-    target_feature = "avx512dq",
-    target_feature = "avx512vl",
-    target_feature = "avx512vpopcntdq",
-    target_feature = "avx512ifma",
-    target_feature = "avx512vbmi",
-    target_feature = "avx512vbmi2",
-    target_feature = "avx512bitalg",
-    target_feature = "avx512vnni",
-    target_feature = "vpclmulqdq",
-    target_feature = "gfni",
-    target_feature = "vaes",
-    not(feature = "testable_dispatch")
-)))]
+#[cfg(all(
+    not(all(
+        target_feature = "sse3",
+        target_feature = "ssse3",
+        target_feature = "sse4.1",
+        target_feature = "sse4.2",
+        target_feature = "popcnt",
+        target_feature = "cmpxchg16b",
+        target_feature = "avx",
+        target_feature = "avx2",
+        target_feature = "fma",
+        target_feature = "bmi1",
+        target_feature = "bmi2",
+        target_feature = "f16c",
+        target_feature = "lzcnt",
+        target_feature = "movbe",
+        target_feature = "pclmulqdq",
+        target_feature = "aes",
+        target_feature = "avx512f",
+        target_feature = "avx512bw",
+        target_feature = "avx512cd",
+        target_feature = "avx512dq",
+        target_feature = "avx512vl",
+        target_feature = "avx512vpopcntdq",
+        target_feature = "avx512ifma",
+        target_feature = "avx512vbmi",
+        target_feature = "avx512vbmi2",
+        target_feature = "avx512bitalg",
+        target_feature = "avx512vnni",
+        target_feature = "vpclmulqdq",
+        target_feature = "gfni",
+        target_feature = "vaes",
+        not(feature = "testable_dispatch")
+    )),
+    not(all(
+        not(feature = "std"),
+        not(all(
+            target_feature = "sse3",
+            target_feature = "ssse3",
+            target_feature = "sse4.1",
+            target_feature = "sse4.2",
+            target_feature = "popcnt",
+            target_feature = "cmpxchg16b",
+            target_feature = "avx",
+            target_feature = "avx2",
+            target_feature = "fma",
+            target_feature = "bmi1",
+            target_feature = "bmi2",
+            target_feature = "f16c",
+            target_feature = "lzcnt",
+            target_feature = "movbe",
+            target_feature = "pclmulqdq",
+            target_feature = "aes",
+            target_feature = "avx512f",
+            target_feature = "avx512bw",
+            target_feature = "avx512cd",
+            target_feature = "avx512dq",
+            target_feature = "avx512vl",
+            target_feature = "avx512vpopcntdq",
+            target_feature = "avx512ifma",
+            target_feature = "avx512vbmi",
+            target_feature = "avx512vbmi2",
+            target_feature = "avx512bitalg",
+            target_feature = "avx512vnni",
+            target_feature = "vpclmulqdq",
+            target_feature = "gfni",
+            target_feature = "vaes"
+        ))
+    ))
+))]
 #[cold]
 #[inline(never)]
 fn x64_v4x_detect() -> Option<X64V4xToken> {
@@ -3952,32 +4566,94 @@ impl SimdToken for Avx512Fp16Token {
             Some(unsafe { Self::from_context() })
         }
 
+        // No std runtime detector and not compile-time enabled: fold directly to None
+        // so no_std builds dead-strip unreachable SIMD kernels and cache/detect code.
+        #[cfg(all(
+            not(feature = "std"),
+            not(all(
+                target_feature = "sse3",
+                target_feature = "ssse3",
+                target_feature = "sse4.1",
+                target_feature = "sse4.2",
+                target_feature = "popcnt",
+                target_feature = "cmpxchg16b",
+                target_feature = "avx",
+                target_feature = "avx2",
+                target_feature = "fma",
+                target_feature = "bmi1",
+                target_feature = "bmi2",
+                target_feature = "f16c",
+                target_feature = "lzcnt",
+                target_feature = "movbe",
+                target_feature = "pclmulqdq",
+                target_feature = "aes",
+                target_feature = "avx512f",
+                target_feature = "avx512bw",
+                target_feature = "avx512cd",
+                target_feature = "avx512dq",
+                target_feature = "avx512vl",
+                target_feature = "avx512fp16"
+            ))
+        ))]
+        {
+            None
+        }
+
         // Runtime path with caching
-        #[cfg(not(all(
-            target_feature = "sse3",
-            target_feature = "ssse3",
-            target_feature = "sse4.1",
-            target_feature = "sse4.2",
-            target_feature = "popcnt",
-            target_feature = "cmpxchg16b",
-            target_feature = "avx",
-            target_feature = "avx2",
-            target_feature = "fma",
-            target_feature = "bmi1",
-            target_feature = "bmi2",
-            target_feature = "f16c",
-            target_feature = "lzcnt",
-            target_feature = "movbe",
-            target_feature = "pclmulqdq",
-            target_feature = "aes",
-            target_feature = "avx512f",
-            target_feature = "avx512bw",
-            target_feature = "avx512cd",
-            target_feature = "avx512dq",
-            target_feature = "avx512vl",
-            target_feature = "avx512fp16",
-            not(feature = "testable_dispatch")
-        )))]
+        #[cfg(all(
+            not(all(
+                target_feature = "sse3",
+                target_feature = "ssse3",
+                target_feature = "sse4.1",
+                target_feature = "sse4.2",
+                target_feature = "popcnt",
+                target_feature = "cmpxchg16b",
+                target_feature = "avx",
+                target_feature = "avx2",
+                target_feature = "fma",
+                target_feature = "bmi1",
+                target_feature = "bmi2",
+                target_feature = "f16c",
+                target_feature = "lzcnt",
+                target_feature = "movbe",
+                target_feature = "pclmulqdq",
+                target_feature = "aes",
+                target_feature = "avx512f",
+                target_feature = "avx512bw",
+                target_feature = "avx512cd",
+                target_feature = "avx512dq",
+                target_feature = "avx512vl",
+                target_feature = "avx512fp16",
+                not(feature = "testable_dispatch")
+            )),
+            not(all(
+                not(feature = "std"),
+                not(all(
+                    target_feature = "sse3",
+                    target_feature = "ssse3",
+                    target_feature = "sse4.1",
+                    target_feature = "sse4.2",
+                    target_feature = "popcnt",
+                    target_feature = "cmpxchg16b",
+                    target_feature = "avx",
+                    target_feature = "avx2",
+                    target_feature = "fma",
+                    target_feature = "bmi1",
+                    target_feature = "bmi2",
+                    target_feature = "f16c",
+                    target_feature = "lzcnt",
+                    target_feature = "movbe",
+                    target_feature = "pclmulqdq",
+                    target_feature = "aes",
+                    target_feature = "avx512f",
+                    target_feature = "avx512bw",
+                    target_feature = "avx512cd",
+                    target_feature = "avx512dq",
+                    target_feature = "avx512vl",
+                    target_feature = "avx512fp16"
+                ))
+            ))
+        ))]
         {
             match AVX512_FP16_CACHE.load(Ordering::Relaxed) {
                 // SAFETY: 2 is only ever stored by avx512_fp16_detect()
@@ -4265,31 +4941,60 @@ impl Avx512Fp16Token {
         }
     }
 }
-#[cfg(not(all(
-    target_feature = "sse3",
-    target_feature = "ssse3",
-    target_feature = "sse4.1",
-    target_feature = "sse4.2",
-    target_feature = "popcnt",
-    target_feature = "cmpxchg16b",
-    target_feature = "avx",
-    target_feature = "avx2",
-    target_feature = "fma",
-    target_feature = "bmi1",
-    target_feature = "bmi2",
-    target_feature = "f16c",
-    target_feature = "lzcnt",
-    target_feature = "movbe",
-    target_feature = "pclmulqdq",
-    target_feature = "aes",
-    target_feature = "avx512f",
-    target_feature = "avx512bw",
-    target_feature = "avx512cd",
-    target_feature = "avx512dq",
-    target_feature = "avx512vl",
-    target_feature = "avx512fp16",
-    not(feature = "testable_dispatch")
-)))]
+#[cfg(all(
+    not(all(
+        target_feature = "sse3",
+        target_feature = "ssse3",
+        target_feature = "sse4.1",
+        target_feature = "sse4.2",
+        target_feature = "popcnt",
+        target_feature = "cmpxchg16b",
+        target_feature = "avx",
+        target_feature = "avx2",
+        target_feature = "fma",
+        target_feature = "bmi1",
+        target_feature = "bmi2",
+        target_feature = "f16c",
+        target_feature = "lzcnt",
+        target_feature = "movbe",
+        target_feature = "pclmulqdq",
+        target_feature = "aes",
+        target_feature = "avx512f",
+        target_feature = "avx512bw",
+        target_feature = "avx512cd",
+        target_feature = "avx512dq",
+        target_feature = "avx512vl",
+        target_feature = "avx512fp16",
+        not(feature = "testable_dispatch")
+    )),
+    not(all(
+        not(feature = "std"),
+        not(all(
+            target_feature = "sse3",
+            target_feature = "ssse3",
+            target_feature = "sse4.1",
+            target_feature = "sse4.2",
+            target_feature = "popcnt",
+            target_feature = "cmpxchg16b",
+            target_feature = "avx",
+            target_feature = "avx2",
+            target_feature = "fma",
+            target_feature = "bmi1",
+            target_feature = "bmi2",
+            target_feature = "f16c",
+            target_feature = "lzcnt",
+            target_feature = "movbe",
+            target_feature = "pclmulqdq",
+            target_feature = "aes",
+            target_feature = "avx512f",
+            target_feature = "avx512bw",
+            target_feature = "avx512cd",
+            target_feature = "avx512dq",
+            target_feature = "avx512vl",
+            target_feature = "avx512fp16"
+        ))
+    ))
+))]
 #[cold]
 #[inline(never)]
 fn avx512_fp16_detect() -> Option<Avx512Fp16Token> {

@@ -2,8 +2,8 @@
 //!
 //! # Division of labor with `rustc`
 //!
-//! Value-intrinsic target-feature gating is enforced directly by `rustc` 1.85+
-//! (`target_feature_11`): `magetypes/src/lib.rs` sets `#![deny(unsafe_code)]`
+//! Value-intrinsic target-feature gating is enforced directly by `rustc` 1.86/1.87+
+//! (`target_feature_11` / safe value intrinsics; crate MSRV 1.89): `magetypes/src/lib.rs` sets `#![deny(unsafe_code)]`
 //! everywhere except `mod simd_storage;`, and every backend method executes
 //! inside `#[arcane]` or `#[attune]`, so calling any value intrinsic whose
 //! required feature is absent from the enclosing `#[target_feature]` is a hard

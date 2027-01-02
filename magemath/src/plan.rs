@@ -15,7 +15,7 @@ pub(crate) const TIER_V3: u8 = 1;
 pub(crate) const TIER_V4: u8 = 2;
 #[cfg(target_arch = "aarch64")]
 pub(crate) const TIER_NEON: u8 = 3;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 pub(crate) const TIER_WASM: u8 = 4;
 
 #[allow(dead_code)]
@@ -79,7 +79,7 @@ pub(crate) const fn token_tier<T: archmage::SimdToken>() -> u8 {
     if has_feature(f, "neon") {
         return TIER_NEON;
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     if has_feature(f, "simd128") {
         return TIER_WASM;
     }
@@ -96,7 +96,7 @@ pub(crate) enum Plan {
     V4(archmage::X64V4Token),
     #[cfg(target_arch = "aarch64")]
     Neon(archmage::NeonToken),
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     Wasm(archmage::Wasm128Token, bool),
     Software,
     #[cfg(all(feature = "std", not(miri)))]
@@ -116,7 +116,7 @@ impl Plan {
             Self::V3(_) => 8,
             #[cfg(target_arch = "aarch64")]
             Self::Neon(_) => 8,
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
             Self::Wasm(_, native) => {
                 if native {
                     4
@@ -129,14 +129,25 @@ impl Plan {
 }
 
 #[inline(always)]
-fn reattune_tier() -> Plan {
+fn reattune_tier_wide() -> Plan {
     archmage::reattune!(
         upgrade(),
         [_v4_t(cfg(avx512)), _v3_t, _neon_t, _wasm128_t, _scalar_t]
     )
 }
 
-#[archmage::attune(_*_t, +v4(cfg(avx512)))]
+#[inline(always)]
+fn reattune_tier_narrow() -> Plan {
+    archmage::reattune!(upgrade(), [_v3_t, _neon_t, _wasm128_t, _scalar_t])
+}
+
+#[archmage::attune(_*_t, -wasm128, +v4(cfg(avx512)))]
+fn upgrade(token: Token) -> Plan {
+    select_tier(token, Execution::Caller, false)
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[archmage::attune(_wasm128_t)]
 fn upgrade(token: Token) -> Plan {
     select_tier(token, Execution::Caller, false)
 }
@@ -180,14 +191,18 @@ pub(crate) fn select_tier<T: IntoConcreteToken>(
     if let Some(t) = token.try_neon() {
         return Plan::Neon(t);
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     if let Some(t) = token.try_wasm128() {
         return Plan::Wasm(t, false);
     }
     if execution == Execution::Caller {
         return Plan::Software;
     }
-    reattune_tier()
+    if widen_v3 {
+        reattune_tier_wide()
+    } else {
+        reattune_tier_narrow()
+    }
 }
 
 /// Select a tier for `f32` polynomial families (`expf`, `logf`, `log1pf`).
@@ -200,7 +215,7 @@ pub(crate) fn select_f32<T: IntoConcreteToken>(
 ) -> Plan {
     let _ = backend;
     let plan = select_tier(token, execution, widen_v3);
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     if let Plan::Wasm(t, _) = plan {
         return Plan::Wasm(t, backend || crate::wasm_fma::powf_f32_fuses());
     }
@@ -218,7 +233,7 @@ pub(crate) fn select_powf<T: IntoConcreteToken, const EXACT: bool, const DOUBLE:
 ) -> Plan {
     let _ = &std_available;
     let plan = select_tier(token, execution, widen_v3);
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     if let Plan::Wasm(t, _) = plan {
         return Plan::Wasm(
             t,

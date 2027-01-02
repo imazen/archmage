@@ -76,20 +76,20 @@ Across all five families, narrowing the domain and dropping unneeded runtime rep
 
 ## Installation and Cargo features
 
-Pin matching `archmage` and `magetypes` versions alongside `magemath`:
+Pin matching `archmage` and `magetypes` versions alongside `magemath` (for standalone slice/scalar calls, only `magemath` is needed; beta prereleases use exact `=` pins):
 
 ```toml
 [dependencies]
-archmage = "=0.9.33"
-magetypes = "=0.9.33"
-magemath = { version = "0.1", features = ["std"] }
+archmage = "=0.9.34-beta.1"
+magetypes = "=0.9.34-beta.1"
+magemath = { version = "=0.1.2-beta.1", features = ["std"] }
 ```
 
-`magemath` is `#![no_std]` and `#![forbid(unsafe_code)]` by default:
+Unlike `archmage` and `magetypes`, `magemath` is `#![no_std]` by default (`std` is opt-in) and `#![forbid(unsafe_code)]`:
 
 - `std`: enables runtime CPU feature detection for `Execution::Upgrade` and `std` `Highp` `powf` fallbacks.
 - `w512`: implements `SimdVector` / `SimdMath` and array width `16` for `f32x16<T>`.
-- `avx512`: implies `w512` and enables native 16-lane AVX-512 `zmm` slice loops and `V3 -> V4/V4x` runtime widening.
+- `avx512`: implies `w512` and enables native 16-lane AVX-512 `zmm` slice loops and `V3 -> V4` runtime widening.
 
 ## How Magemath is organized
 
@@ -130,7 +130,7 @@ Every operator struct (`Powf<CFG>`, `Expf<CFG>`, `Logf<CFG>`, `Log1pf<CFG>`, `Cb
 
 | Work | Entry point |
 | --- | --- |
-| Fused pixel or row loop | Import `SimdMath` and select `.caller()`. Use `try_powf_with`, `try_powf_const`, `try_exp2_with`, `try_log2_with`, `try_log1p_with`, or `try_cbrt_with` for checked options. Start with four lanes on WASM, eight on V3 or NEON, and sixteen on V4/V4x. Match scalar tails with `*_with_token`, or load a padded tail and store its live prefix. |
+| Fused pixel or row loop | Import `SimdMath` and **always select `.caller()`** (without `.caller()`, default `Execution::Upgrade` runs a runtime CPU probe on every scalar/non-upgraded call). Use `try_powf_with`, `try_powf_const`, `try_exp2_with`, `try_exp_with`, `try_log2_with`, `try_ln_with`, `try_log10_with`, `try_log1p_with`, or `try_cbrt_with` for checked options. Start with four lanes on WASM, eight on V3 or NEON, and sixteen on V4. Match scalar tails with `*_with_token`, or load a padded tail and store its live prefix. |
 | Standalone buffer, LUT, or plane pass | Use `Powf::<CFG>::slice` for a runtime exponent, `slice_const` for a configured exponent, and the sibling `*_slice` methods. Each call selects a kernel once. `Execution::Upgrade` can widen to 16 lanes with `avx512`. |
 | One value or a cold scalar path | Use `*_with_token` with `.caller()`. Pass the held proof for a matching tail or `ScalarToken` for a scalar-only entry. |
 | Several gamma powers | `Highp` scalar slices share a kernel across exponents with the same structural options. For `Midp`, use a runtime exponent with `slice` if you want to keep a shared entry. Use `slice_const` when a fixed exponent pays for its specialization. |

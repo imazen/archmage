@@ -230,8 +230,6 @@ fn rewrite_single_incant(input: &IncantInput, ctx: &CallerContext) -> Option<Tok
 
     let token_ident = &ctx.token_ident;
     let caller_ident = token_ident.to_string();
-    let has_fallback = tiers.iter().any(|t| t.is_fallback());
-    let guard_aarch64_be = ctx.target_arch == Some("aarch64") && has_fallback;
 
     // Build the upgrade attempt arms (need labeled block + break)
     let mut upgrade_arms = Vec::new();
@@ -248,11 +246,21 @@ fn rewrite_single_incant(input: &IncantInput, ctx: &CallerContext) -> Option<Tok
             }
         };
 
-        let cond = match (ctx.target_arch == Some("aarch64"), &rt.feature_gate) {
-            (true, Some(feat)) => Some(quote! { all(target_endian = "little", feature = #feat) }),
-            (true, None) => Some(quote! { target_endian = "little" }),
-            (false, Some(feat)) => Some(quote! { feature = #feat }),
-            (false, None) => None,
+        let cond = match (
+            ctx.target_arch == Some("aarch64"),
+            rt.name == "wasm128_relaxed",
+            &rt.feature_gate,
+        ) {
+            (true, _, Some(feat)) => {
+                Some(quote! { all(target_endian = "little", feature = #feat) })
+            }
+            (true, _, None) => Some(quote! { target_endian = "little" }),
+            (false, true, Some(feat)) => {
+                Some(quote! { all(target_feature = "relaxed-simd", feature = #feat) })
+            }
+            (false, true, None) => Some(quote! { target_feature = "relaxed-simd" }),
+            (false, false, Some(feat)) => Some(quote! { feature = #feat }),
+            (false, false, None) => None,
         };
         if let Some(cond) = cond {
             let allow_attr = if rt.allow_unexpected_cfg {
@@ -277,9 +285,9 @@ fn rewrite_single_incant(input: &IncantInput, ctx: &CallerContext) -> Option<Tok
     // block's value: no unconditional `break` leaves the fallback unreachable
     // (unreachable_code in the caller's crate when the gate is on).
     //
-    // On aarch64 when a scalar/default fallback is present, direct NEON arms
-    // are gated on `target_endian = "little"` so aarch64_be falls through to
-    // the fallback without referencing LE-only NEON callees.
+    // Covered direct calls inside an exposed NEON/WASM body keep their
+    // matching tier (never rewriting to scalar on aarch64_be, which would
+    // change token-bearing vector types such as f32x8<Token> and fail E0308).
     let mut direct_arms = Vec::new();
     let mut direct_gates: Vec<TokenStream> = Vec::new();
     let mut gates_allow_unexpected = false;
@@ -297,17 +305,8 @@ fn rewrite_single_incant(input: &IncantInput, ctx: &CallerContext) -> Option<Tok
         let call_args =
             crate::common::build_call_args_with_ident(args, &token_expr, Some(&caller_ident));
         let call = quote! { #fn_suffixed(#call_args) };
-        let gate_cond = match (guard_aarch64_be, &rt.feature_gate) {
-            (true, Some(feat)) => Some((
-                quote! { all(target_endian = "little", feature = #feat) },
-                false,
-            )),
-            (true, None) => Some((quote! { target_endian = "little" }, true)),
-            (false, Some(feat)) => Some((quote! { feature = #feat }, false)),
-            (false, None) => None,
-        };
-        match gate_cond {
-            Some((cond, stops_le)) => {
+        match &rt.feature_gate {
+            Some(feat) => {
                 gates_allow_unexpected |= rt.allow_unexpected_cfg;
                 let allow_attr = if rt.allow_unexpected_cfg {
                     quote! { #[allow(unexpected_cfgs)] }
@@ -315,20 +314,17 @@ fn rewrite_single_incant(input: &IncantInput, ctx: &CallerContext) -> Option<Tok
                     quote! {}
                 };
                 let prior = &direct_gates;
-                let cfg_pred = if prior.is_empty() && stops_le {
-                    quote! { #cond }
+                let cfg_pred = if prior.is_empty() {
+                    quote! { feature = #feat }
                 } else {
-                    quote! { all(#cond, not(any(#(#prior),*))) }
+                    quote! { all(feature = #feat, not(any(#(#prior),*))) }
                 };
                 direct_arms.push(quote! {
                     #allow_attr
                     #[cfg(#cfg_pred)]
                     { #call }
                 });
-                direct_gates.push(cond);
-                if stops_le {
-                    break;
-                }
+                direct_gates.push(quote! { feature = #feat });
             }
             None => {
                 terminal = Some(call);
@@ -342,7 +338,7 @@ fn rewrite_single_incant(input: &IncantInput, ctx: &CallerContext) -> Option<Tok
         None => {
             // No ungated same-arch tier at or below the caller: scalar or default.
             let has_default = tiers.iter().any(|t| t.name == "default");
-            let call = if has_default {
+            if has_default {
                 let fn_default = suffix_path(func_path, "default");
                 // Strip token markers from args for tokenless default call
                 let default_args: Vec<&syn::Expr> = args
@@ -363,11 +359,6 @@ fn rewrite_single_incant(input: &IncantInput, ctx: &CallerContext) -> Option<Tok
                     Some(&caller_ident),
                 );
                 quote! { #fn_scalar(#scalar_args) }
-            };
-            if guard_aarch64_be {
-                quote! { let _ = &#token_ident; #call }
-            } else {
-                call
             }
         }
     };
@@ -391,7 +382,7 @@ fn rewrite_single_incant(input: &IncantInput, ctx: &CallerContext) -> Option<Tok
                 { #fallback_call }
             }
         };
-        if upgrade_arms.is_empty() && guard_aarch64_be {
+        if upgrade_arms.is_empty() {
             quote! {
                 {
                     #(#direct_arms)*
@@ -399,13 +390,16 @@ fn rewrite_single_incant(input: &IncantInput, ctx: &CallerContext) -> Option<Tok
                 }
             }
         } else {
-            let (label_allow, import_allow) = if ctx.target_arch == Some("aarch64") {
-                (
+            let (label_allow, import_allow) = match ctx.target_arch {
+                Some("aarch64") => (
                     quote! { #[cfg_attr(target_endian = "big", allow(unused_labels))] },
                     quote! { #[cfg_attr(target_endian = "big", allow(unused_imports))] },
-                )
-            } else {
-                (TokenStream::new(), TokenStream::new())
+                ),
+                Some("wasm32") => (
+                    quote! { #[cfg_attr(not(target_feature = "relaxed-simd"), allow(unused_labels))] },
+                    quote! { #[cfg_attr(not(target_feature = "relaxed-simd"), allow(unused_imports))] },
+                ),
+                _ => (TokenStream::new(), TokenStream::new()),
             };
             quote! {
                 #label_allow
@@ -432,8 +426,6 @@ fn rewrite_tokenless_incant(input: &IncantInput, ctx: &CallerContext) -> Option<
             tiers::resolve_tiers(names, proc_macro2::Span::call_site(), true).ok()?
         }
     };
-    let has_fallback = tiers.iter().any(|t| t.is_fallback());
-    let guard_aarch64_be = ctx.target_arch == Some("aarch64") && has_fallback;
     let eligible = tiers.iter().filter(|tier| {
         tier.name == "scalar"
             || tier.name == "default"
@@ -466,25 +458,13 @@ fn rewrite_tokenless_incant(input: &IncantInput, ctx: &CallerContext) -> Option<
             let args = crate::common::build_call_args(&input.args, &token);
             quote! { #function(#args) }
         };
-        let cond = if tier.is_fallback() {
-            None
-        } else {
-            match (guard_aarch64_be, &tier.feature_gate) {
-                (true, Some(feature)) => {
-                    Some(quote! { all(target_endian = "little", feature = #feature) })
-                }
-                (true, None) => Some(quote! { target_endian = "little" }),
-                (false, Some(feature)) => Some(quote! { feature = #feature }),
-                (false, None) => None,
-            }
-        };
-        result = if let Some(cond) = cond {
+        result = if let Some(feature) = &tier.feature_gate {
             let allow = tier
                 .allow_unexpected_cfg
                 .then(|| quote! { #[allow(unexpected_cfgs)] });
             quote! {{
-                #allow #[cfg(#cond)] { #call }
-                #allow #[cfg(not(#cond))] { #result }
+                #allow #[cfg(feature = #feature)] { #call }
+                #allow #[cfg(not(feature = #feature))] { #result }
             }}
         } else {
             call

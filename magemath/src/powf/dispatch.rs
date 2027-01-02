@@ -56,9 +56,9 @@ macro_rules! run_cfg {
                 Plan::V4(t) => graph::$v3::<{ graph::NATIVE }>(t.v3(), bases, exponent, cfg),
                 #[cfg(target_arch = "aarch64")]
                 Plan::Neon(t) => graph::$neon::<{ graph::NATIVE }>(t, bases, exponent, cfg),
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
                 Plan::Wasm(t, true) => graph::$wasm::<{ graph::NATIVE }>(t, bases, exponent, cfg),
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
                 Plan::Wasm(t, false) => {
                     graph::$wasm::<{ graph::WASM_SOFTWARE }>(t, bases, exponent, cfg)
                 }
@@ -91,9 +91,9 @@ macro_rules! run_cfg {
                 Plan::V4(t) => graph::$v4::<{ graph::NATIVE }>(t, bases, exponent, cfg),
                 #[cfg(target_arch = "aarch64")]
                 Plan::Neon(t) => graph::$neon::<{ graph::NATIVE }>(t, bases, exponent, cfg),
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
                 Plan::Wasm(t, true) => graph::$wasm::<{ graph::NATIVE }>(t, bases, exponent, cfg),
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
                 Plan::Wasm(t, false) => {
                     graph::$wasm::<{ graph::WASM_SOFTWARE }>(t, bases, exponent, cfg)
                 }
@@ -157,9 +157,9 @@ macro_rules! run_const {
                 Plan::V4(t) => graph::$v3::<K, { graph::NATIVE }>(t.v3(), bases, exponent),
                 #[cfg(target_arch = "aarch64")]
                 Plan::Neon(t) => graph::$neon::<K, { graph::NATIVE }>(t, bases, exponent),
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
                 Plan::Wasm(t, true) => graph::$wasm::<K, { graph::NATIVE }>(t, bases, exponent),
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
                 Plan::Wasm(t, false) => {
                     if const { K::BACKEND } {
                         graph::$wasm::<K, { graph::NATIVE }>(t, bases, exponent)
@@ -204,9 +204,9 @@ macro_rules! run_const {
                 Plan::V4(t) => graph::$v4::<K, { graph::NATIVE }>(t, bases, exponent),
                 #[cfg(target_arch = "aarch64")]
                 Plan::Neon(t) => graph::$neon::<K, { graph::NATIVE }>(t, bases, exponent),
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
                 Plan::Wasm(t, true) => graph::$wasm::<K, { graph::NATIVE }>(t, bases, exponent),
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
                 Plan::Wasm(t, false) => {
                     if const { K::BACKEND } {
                         graph::$wasm::<K, { graph::NATIVE }>(t, bases, exponent)
@@ -309,7 +309,7 @@ macro_rules! token_const_narrow {
                 #[cfg(not(debug_assertions))]
                 return graph::$with_neon::<K, { graph::NATIVE }>(neon, bases, exponent);
             }
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
             if const { crate::plan::token_tier::<T>() == crate::plan::TIER_WASM } {
                 let wasm = token.try_wasm128().unwrap();
                 if const { K::BACKEND } {
@@ -466,7 +466,7 @@ pub(super) fn run16_token_const<K: graph::Kernel, T: IntoConcreteToken>(
         #[cfg(not(debug_assertions))]
         return graph::kernel16_with_neon_t::<K, { graph::NATIVE }>(neon, bases, exponent);
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     if const { crate::plan::token_tier::<T>() == crate::plan::TIER_WASM } {
         let wasm = token.try_wasm128().unwrap();
         if const { K::BACKEND } {
@@ -549,7 +549,17 @@ pub(super) fn run1_cfg(
     backend: bool,
     cfg: graph::KernelCfg,
 ) -> Result<f32, PowfError> {
-    if matches!(plan, Plan::Software) {
+    let use_scalar = matches!(plan, Plan::Software) || {
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        {
+            matches!(plan, Plan::Wasm(_, false))
+        }
+        #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+        {
+            false
+        }
+    };
+    if use_scalar {
         return if backend {
             graph::kernel1_cfg::<{ graph::NATIVE }>(input, exponent, cfg)
         } else {
@@ -574,7 +584,17 @@ pub(super) fn run1_const<K: graph::Kernel>(
     input: f32,
     exponent: f32,
 ) -> Result<f32, PowfError> {
-    if matches!(plan, Plan::Software) {
+    let use_scalar = matches!(plan, Plan::Software) || {
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        {
+            matches!(plan, Plan::Wasm(_, false))
+        }
+        #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+        {
+            false
+        }
+    };
+    if use_scalar {
         return if const { K::BACKEND } {
             graph::kernel1_with::<K, { graph::NATIVE }>(input, exponent)
         } else {
@@ -614,11 +634,11 @@ pub(super) fn run_slice_cfg(
         Plan::V4(t) => graph::slice16_cfg_v4_t::<{ graph::NATIVE }>(t, src, dst, exponent, cfg),
         #[cfg(target_arch = "aarch64")]
         Plan::Neon(t) => graph::slice8_cfg_neon_t::<{ graph::NATIVE }>(t, src, dst, exponent, cfg),
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         Plan::Wasm(t, true) => {
             graph::slice4_cfg_wasm128_t::<{ graph::NATIVE }>(t, src, dst, exponent, cfg)
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         Plan::Wasm(_, false) => {
             graph::slice1_cfg_scalar::<{ graph::SOFTWARE }>(src, dst, exponent, cfg)
         }
@@ -653,11 +673,11 @@ pub(super) fn run_slice<K: graph::Kernel>(
         Plan::V4(t) => graph::slice16_with_v4_t::<K, { graph::NATIVE }>(t, src, dst, exponent),
         #[cfg(target_arch = "aarch64")]
         Plan::Neon(t) => graph::slice8_with_neon_t::<K, { graph::NATIVE }>(t, src, dst, exponent),
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         Plan::Wasm(t, true) => {
             graph::slice4_with_wasm128_t::<K, { graph::NATIVE }>(t, src, dst, exponent)
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         Plan::Wasm(_, false) => {
             if const { K::BACKEND } {
                 graph::slice1_with_scalar::<K, { graph::NATIVE }>(src, dst, exponent)
@@ -751,7 +771,7 @@ pub(super) fn run_slice_token_const<K: graph::Kernel, T: IntoConcreteToken>(
         let res = graph::slice8_with_neon_t::<K, { graph::NATIVE }>(neon, src, dst, exponent);
         return res.map_err(|(base, e)| (Plan::Neon(neon), base, e));
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     if const { crate::plan::token_tier::<T>() == crate::plan::TIER_WASM } {
         let wasm = token.try_wasm128().unwrap();
         if const { K::BACKEND } {

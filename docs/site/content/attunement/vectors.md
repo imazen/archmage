@@ -8,13 +8,14 @@ Use matching versions so both crates use the same token types:
 
 ```toml
 [dependencies]
-archmage = "=0.9.33"
-magetypes = "=0.9.33"
+archmage = "=0.9.34-beta.1"
+magetypes = "=0.9.34-beta.1"
 ```
 
 `define(f32x8)` gives each generated body an eight-lane vector alias specialized
-for its tier. Obtain that tier's proof locally with `Token::from_context()`.
-The caller still passes only data.
+for its tier (and in `_*` / `_*_t` helpers, also specializes `f32x8` in parameter
+and return types; dispatcher signatures stay tier-neutral). Obtain that tier's
+proof locally with `Token::from_context()`. The caller still passes only data.
 
 ```rust
 #![forbid(unsafe_code)]

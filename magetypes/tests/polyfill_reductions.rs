@@ -3,10 +3,13 @@
 //! Polyfilled wide float sums preserve 0.9.x per-chunk evaluation order so
 //! opposite-sign extreme pairs across sub-vectors do not introduce new overflow
 //! (`[MAX, -MAX, ..., MAX, -MAX] -> +inf + -inf = NaN`) or cancellation drift.
-//! Polyfilled float extrema prefer numbers over quiet NaNs (`qNaN`) and preserve
-//! IEEE signed-zero selection (`-0.0` for min, `+0.0` for max) across NEON
-//! (`f32`/`f64`) and WASM (`f32`/`f64`). On NEON, signaling NaNs (`sNaN`) quiet
-//! and propagate per ARMv8 `FMINNM`/`FMAXNM` semantics.
+//! Polyfilled float extrema prefer numbers over quiet NaNs (`qNaN`) across
+//! sub-vector folds on NEON (`f32`/`f64`), WASM (`f32`/`f64`), and x86 V3
+//! (`f32x16`/`f64x8`). NEON preserves IEEE signed-zero selection (`-0.0` for
+//! min, `+0.0` for max) throughout and quiets+propagates signaling NaNs (`sNaN`)
+//! per ARMv8 `FMINNM`/`FMAXNM`. WASM preserves `-0.0 < +0.0` across sub-vector
+//! folds, while horizontal ties within the final 128-bit vector follow Rust's
+//! `f32::min`/`f64::min` operand order.
 
 /// V3 `f32x16`/`f64x8::reduce_add` reduce each 256-bit half horizontally before
 /// adding the two partial sums, preserving 0.9.x overflow and cancellation behavior.
@@ -52,9 +55,62 @@ fn v3_w512_reduce_add_preserves_chunk_sum() {
     }
 }
 
+/// V3 `f32x16`/`f64x8::reduce_min`/`max` fold 256-bit halves with lane-wise
+/// number-preferring `min`/`max` before one 256-bit horizontal reduction.
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2", feature = "w512"))]
+#[test]
+fn v3_w512_reduce_extrema_folds_halves_number_preferring() {
+    use archmage::SimdToken;
+    use magetypes::simd::generic::{f32x16, f64x8};
+
+    let Some(token) = archmage::X64V3Token::summon() else {
+        return;
+    };
+
+    let v16 = f32x16::from_array_t(
+        token,
+        [
+            f32::NAN,
+            8.0,
+            3.0,
+            4.0,
+            1.0,
+            f32::NAN,
+            5.0,
+            6.0, // lo
+            9.0,
+            2.0,
+            f32::NAN,
+            7.0,
+            10.0,
+            11.0,
+            12.0,
+            13.0, // hi
+        ],
+    );
+    assert_eq!(v16.reduce_min().to_bits(), 1.0_f32.to_bits());
+    assert_eq!(v16.reduce_max().to_bits(), 13.0_f32.to_bits());
+
+    let v8 = f64x8::from_array_t(
+        token,
+        [
+            f64::NAN,
+            5.0,
+            f64::NAN,
+            -3.0, // lo
+            4.0,
+            f64::NAN,
+            9.0,
+            2.0, // hi
+        ],
+    );
+    assert_eq!(v8.reduce_min().to_bits(), (-3.0_f64).to_bits());
+    assert_eq!(v8.reduce_max().to_bits(), 9.0_f64.to_bits());
+}
+
 /// NEON W512 `f32x16`/`f64x8::reduce_add` reduce each 128-bit chunk horizontally
 /// before adding partial sums, preserving 0.9.x overflow and cancellation behavior.
-#[cfg(all(target_arch = "aarch64", feature = "w512"))]
+#[cfg(all(target_arch = "aarch64", target_endian = "little", feature = "w512"))]
 #[test]
 fn neon_w512_reduce_add_preserves_chunk_sum() {
     use archmage::SimdToken;
@@ -91,7 +147,7 @@ fn neon_w512_reduce_add_preserves_chunk_sum() {
 
 /// NEON `f32x8::reduce_min`/`max` folds halves with number-preferring `min`/`max`
 /// before `vminnmvq_f32`/`vmaxnmvq_f32`, matching NEON `f32x4::reduce_min`/`max`.
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[test]
 fn neon_f32x8_reduce_extrema_number_preferring() {
     use archmage::SimdToken;
@@ -112,7 +168,7 @@ fn neon_f32x8_reduce_extrema_number_preferring() {
 /// Per ARMv8 `FMINNM`/`FMAXNM`, a single **quiet** NaN (`qNaN`) paired with a
 /// number drops the NaN and returns the numeric lane, while a **signaling** NaN
 /// (`sNaN`) quiets and propagates.
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[test]
 fn neon_f64_reduce_extrema_number_preferring_all_widths() {
     use archmage::SimdToken;

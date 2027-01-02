@@ -70,6 +70,9 @@ mod x86_tests {
 
     #[test]
     fn hierarchy_implications_and_extractors() {
+        #[cfg(feature = "std")]
+        let _lock = archmage::testing::lock_token_testing();
+
         let v1 = X64V1Token::summon().expect("SSE2 baseline on x86_64");
         assert!(v1.as_x64v3_vnni().is_none());
         assert!(ScalarToken.as_x64v3_vnni().is_none());

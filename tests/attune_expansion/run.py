@@ -179,6 +179,8 @@ def check_config(directory, arch, enabled, cases, target_dir):
     failures = []
     env = dict(os.environ, CARGO_TARGET_DIR=str(target_dir))
     target = ["--target", TARGETS[arch]]
+    if arch == "wasm32":
+        target += ["--config", 'target.wasm32-unknown-unknown.rustflags=["-C", "target-feature=+simd128"]']
     features = ["--features", "avx512,optional"] if enabled else []
     base = ["--manifest-path", str(directory / "Cargo.toml"), "--lib", *target]
     code = command(["cargo", "check", *base, *features, "--message-format=json"], directory, "input", env)

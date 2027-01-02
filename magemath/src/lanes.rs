@@ -11,7 +11,7 @@ pub(crate) mod arith {
     pub(crate) const SOFTWARE: usize = 1;
     #[cfg(all(feature = "std", not(miri)))]
     pub(crate) const STD: usize = 2;
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     pub(crate) const WASM_SOFTWARE: usize = 3;
 }
 
@@ -73,7 +73,7 @@ pub(crate) trait F32Lanes:
     fn max(self, rhs: Self) -> Self;
     fn mul_add_relaxed(self, b: Self, c: Self) -> Self;
     fn mul_add_fused(self, b: Self, c: Self) -> Self;
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     fn mul_add_wasm_soft(token: Self::Token, a: Self, b: Self, c: Self) -> Self;
     #[cfg(all(feature = "std", not(miri)))]
     fn mul_add_std(token: Self::Token, a: Self, b: Self, c: Self) -> Self;
@@ -95,7 +95,7 @@ pub(crate) fn madd<V: F32Lanes, const MODE: usize>(token: V::Token, a: V, b: V, 
     } else if MODE == arith::SOFTWARE {
         a.mul_add_fused(b, c)
     } else {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         if MODE == arith::WASM_SOFTWARE {
             return V::mul_add_wasm_soft(token, a, b, c);
         }
@@ -244,7 +244,7 @@ impl F32Lanes for crate::scalar1::ScalarF32 {
     fn mul_add_fused(self, b: Self, c: Self) -> Self {
         self.mul_add_fused(b, c)
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     #[inline]
     fn mul_add_wasm_soft(_token: ScalarToken, _a: Self, _b: Self, _c: Self) -> Self {
         unreachable!("ScalarF32 never uses WASM_SOFTWARE")
@@ -414,7 +414,7 @@ macro_rules! impl_simd_lanes {
             fn mul_add_fused(self, b: Self, c: Self) -> Self {
                 self.mul_add_fused(b, c)
             }
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
             #[inline]
             fn mul_add_wasm_soft(token: T, a: Self, b: Self, c: Self) -> Self {
                 let (a, b, c) = (a.to_array(), b.to_array(), c.to_array());

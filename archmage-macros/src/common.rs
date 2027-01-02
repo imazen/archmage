@@ -270,35 +270,88 @@ pub(crate) fn gen_cfg_guard(
 
 /// The target predicate for a dispatch arm (selection, not definitions).
 ///
-/// Big-endian AArch64 (`aarch64_be`) keeps NEON definitions compiling under
-/// `target_arch = "aarch64"` so existing downstream callers continue to build,
-/// while dispatch arms (both top-level and nested calls with a scalar/default
-/// fallback) require `target_endian = "little"` so `incant!`, `attuned!`,
-/// `reattune!`, `#[autoversion]`, and `#[attune(dispatch)]` route directly to
-/// scalar without referencing LE-only NEON callees on `aarch64_be`.
+/// - Big-endian AArch64 (`aarch64_be`) keeps NEON definitions compiling under
+///   `target_arch = "aarch64"` so existing downstream callers continue to build,
+///   while dispatch arms and hidden dispatch-only variants require
+///   `target_endian = "little"` so `incant!`, `attuned!`, `reattune!`,
+///   `#[autoversion]`, and `#[attune(dispatch)]` route directly to scalar
+///   without compiling or referencing dead NEON code on `aarch64_be`.
+/// - WebAssembly has no runtime SIMD feature detection (`Wasm128Token::summon()`
+///   is unconditionally `None` unless compiled with `+simd128`, and
+///   `Wasm128RelaxedToken::summon()` requires `+simd128,+relaxed-simd`).
+///   Gating dispatch arms and hidden dispatch-only variants on those
+///   compile-time `target_feature` predicates ensures baseline non-SIMD WASM
+///   builds (including `opt-level = 0` debug builds) never emit unreachable
+///   `v128` or `relaxed-simd` instructions that fail WebAssembly validation.
 pub(crate) fn dispatch_condition(
     target_arch: Option<&str>,
+    tier_name: Option<&str>,
     cfg_feature: Option<&str>,
 ) -> Option<proc_macro2::TokenStream> {
-    match (target_arch, cfg_feature) {
-        (Some("aarch64"), Some(feat)) => Some(quote! {
+    match (target_arch, tier_name, cfg_feature) {
+        (Some("aarch64"), _, Some(feat)) => Some(quote! {
             all(target_arch = "aarch64", target_endian = "little", feature = #feat)
         }),
-        (Some("aarch64"), None) => Some(quote! {
+        (Some("aarch64"), _, None) => Some(quote! {
             all(target_arch = "aarch64", target_endian = "little")
+        }),
+        (Some("wasm32"), Some("wasm128_relaxed"), Some(feat)) => Some(quote! {
+            all(
+                target_arch = "wasm32",
+                target_feature = "simd128",
+                target_feature = "relaxed-simd",
+                feature = #feat
+            )
+        }),
+        (Some("wasm32"), Some("wasm128_relaxed"), None) => Some(quote! {
+            all(
+                target_arch = "wasm32",
+                target_feature = "simd128",
+                target_feature = "relaxed-simd"
+            )
+        }),
+        (Some("wasm32"), _, Some(feat)) => Some(quote! {
+            all(target_arch = "wasm32", target_feature = "simd128", feature = #feat)
+        }),
+        (Some("wasm32"), _, None) => Some(quote! {
+            all(target_arch = "wasm32", target_feature = "simd128")
         }),
         _ => cfg_condition(target_arch, cfg_feature),
     }
 }
 
-/// Generate the cfg attribute for a dispatch arm.
+/// Generate the cfg attribute for a dispatch arm or hidden dispatch-only variant.
 pub(crate) fn dispatch_guard(
     target_arch: Option<&str>,
+    tier_name: Option<&str>,
     cfg_feature: Option<&str>,
 ) -> proc_macro2::TokenStream {
-    dispatch_condition(target_arch, cfg_feature)
+    dispatch_condition(target_arch, tier_name, cfg_feature)
         .map(|condition| quote! { #[cfg(#condition)] })
         .unwrap_or_default()
+}
+
+/// Allow `dead_code` on explicitly requested private variants only on sub-targets
+/// where top-level dispatch statically skips them (`aarch64_be` for NEON,
+/// baseline `wasm32` without `+simd128` for `wasm128`, non-relaxed `wasm32` for
+/// `wasm128_relaxed`), keeping full `dead_code` checking on active targets.
+pub(crate) fn dispatch_unavailable_allow_dead_code(
+    target_arch: Option<&str>,
+    tier_name: Option<&str>,
+) -> proc_macro2::TokenStream {
+    match (target_arch, tier_name) {
+        (Some("aarch64"), _) => quote!(#[cfg_attr(target_endian = "big", allow(dead_code))]),
+        (Some("wasm32"), Some("wasm128_relaxed")) => quote!(
+            #[cfg_attr(
+                not(all(target_feature = "simd128", target_feature = "relaxed-simd")),
+                allow(dead_code)
+            )]
+        ),
+        (Some("wasm32"), _) => {
+            quote!(#[cfg_attr(not(target_feature = "simd128"), allow(dead_code))])
+        }
+        _ => proc_macro2::TokenStream::new(),
+    }
 }
 
 /// Generate a tier guard and remove identical or weaker x86 guards from
@@ -308,11 +361,42 @@ pub(crate) fn drop_attrs_equal_to(
     target_arch: Option<&str>,
     cfg_feature: Option<&str>,
 ) -> proc_macro2::TokenStream {
-    let guard = gen_cfg_guard(target_arch, cfg_feature);
+    drop_attrs_equal_to_inner(
+        attrs,
+        target_arch,
+        cfg_feature,
+        gen_cfg_guard(target_arch, cfg_feature),
+    )
+}
+
+/// Same as [`drop_attrs_equal_to`], but emits the stricter [`dispatch_guard`]
+/// for hidden dispatch-only variants (omitting unreachable `aarch64_be` NEON
+/// and baseline `wasm32` SIMD variants).
+pub(crate) fn drop_attrs_equal_to_dispatch(
+    attrs: &mut Vec<Attribute>,
+    target_arch: Option<&str>,
+    tier_name: Option<&str>,
+    cfg_feature: Option<&str>,
+) -> proc_macro2::TokenStream {
+    drop_attrs_equal_to_inner(
+        attrs,
+        target_arch,
+        cfg_feature,
+        dispatch_guard(target_arch, tier_name, cfg_feature),
+    )
+}
+
+fn drop_attrs_equal_to_inner(
+    attrs: &mut Vec<Attribute>,
+    target_arch: Option<&str>,
+    cfg_feature: Option<&str>,
+    guard: proc_macro2::TokenStream,
+) -> proc_macro2::TokenStream {
     if guard.is_empty() || !attrs.iter().any(|a| a.path().is_ident("cfg")) {
         return guard;
     }
     let wanted = guard.to_string();
+    let base_guard = gen_cfg_guard(target_arch, cfg_feature).to_string();
     let legacy_arch = (target_arch == Some("x86_64"))
         .then(|| quote! { #[cfg(target_arch = "x86_64")] }.to_string());
     let legacy_gated = cfg_feature
@@ -324,6 +408,7 @@ pub(crate) fn drop_attrs_equal_to(
         }
         let cfg = attr.to_token_stream().to_string();
         cfg != wanted
+            && cfg != base_guard
             && legacy_arch.as_deref() != Some(cfg.as_str())
             && legacy_gated.as_deref() != Some(cfg.as_str())
     });
@@ -794,6 +879,10 @@ pub(crate) struct SharedOptions {
     /// Additional cargo feature gate: `cfg(avx512)` adds `feature = "avx512"`
     /// to the generated `#[cfg(...)]`.
     pub(crate) cfg_feature: Option<String>,
+    /// True for hidden dispatch-only variants (`#[attune(dispatch)]` and
+    /// `#[autoversion]`): gate on `dispatch_guard` so unreachable `aarch64_be`
+    /// NEON and baseline `wasm32` SIMD bodies are omitted cleanly.
+    pub(crate) dispatch_only: bool,
 }
 
 /// Parse one of the shared options. Returns `Ok(true)` when `ident` named one.
@@ -832,12 +921,22 @@ pub(crate) fn parse_shared_option(
 /// The error for `import_intrinsics` with AVX-512 features when archmage was
 /// built without its `avx512` feature: the 512-bit safe memory wrappers are
 /// missing, so `_mm512_loadu_ps` would resolve to the pointer-taking intrinsic.
+///
+/// When the annotated item carries an explicit `cfg(<feature>)` gate (for
+/// example `#[attune(wrap, cfg(avx512), import_intrinsics)]` or
+/// `#[attune(_v4_t(cfg(avx512)), import_intrinsics)]`), the `compile_error!` is
+/// placed behind the same `#[cfg(...)]` guard so builds with the caller's
+/// feature disabled compile cleanly without needing a duplicate outer `#[cfg]`,
+/// while enabling the caller's feature without forwarding `archmage/avx512`
+/// still produces the actionable diagnostic.
 #[cfg(not(feature = "avx512"))]
 pub(crate) fn avx512_import_error(
     sig: &Signature,
     import_intrinsics: bool,
     features: &[&str],
     token_desc: &str,
+    target_arch: Option<&str>,
+    cfg_feature: Option<&str>,
 ) -> Option<proc_macro2::TokenStream> {
     if !import_intrinsics || !features.iter().any(|f| f.starts_with("avx512")) {
         return None;
@@ -851,7 +950,13 @@ pub(crate) fn avx512_import_error(
          Without it, 512-bit safe memory ops (_mm512_loadu_ps etc.) are not available.\n\
          If you only need value intrinsics (no memory ops), remove `import_intrinsics`."
     );
-    Some(syn::Error::new_spanned(sig, msg).to_compile_error())
+    let err = syn::Error::new_spanned(sig, msg).to_compile_error();
+    if cfg_feature.is_some() {
+        let guard = gen_cfg_guard(target_arch, cfg_feature);
+        Some(quote!(#guard #err))
+    } else {
+        Some(err)
+    }
 }
 
 #[cfg(feature = "avx512")]
@@ -860,6 +965,8 @@ pub(crate) fn avx512_import_error(
     _import_intrinsics: bool,
     _features: &[&str],
     _token_desc: &str,
+    _target_arch: Option<&str>,
+    _cfg_feature: Option<&str>,
 ) -> Option<proc_macro2::TokenStream> {
     None
 }

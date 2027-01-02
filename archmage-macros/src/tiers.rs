@@ -210,25 +210,47 @@ pub(crate) fn gen_dispatch_arms(
         let mut tier_checks = Vec::new();
         for rt in group_tiers {
             let check = check(rt);
-            if let Some(feat) = &rt.feature_gate {
-                let allow_attr = if rt.allow_unexpected_cfg {
-                    quote::quote! { #[allow(unexpected_cfgs)] }
-                } else {
-                    quote::quote! {}
-                };
-                tier_checks.push(quote::quote! {
-                    #allow_attr
-                    #[cfg(feature = #feat)]
-                    { #check }
-                });
-            } else {
-                tier_checks.push(check);
+            let needs_relaxed = rt.name == "wasm128_relaxed";
+            match (&rt.feature_gate, needs_relaxed) {
+                (Some(feat), true) => {
+                    let allow_attr = if rt.allow_unexpected_cfg {
+                        quote::quote! { #[allow(unexpected_cfgs)] }
+                    } else {
+                        quote::quote! {}
+                    };
+                    tier_checks.push(quote::quote! {
+                        #allow_attr
+                        #[cfg(all(target_feature = "relaxed-simd", feature = #feat))]
+                        { #check }
+                    });
+                }
+                (Some(feat), false) => {
+                    let allow_attr = if rt.allow_unexpected_cfg {
+                        quote::quote! { #[allow(unexpected_cfgs)] }
+                    } else {
+                        quote::quote! {}
+                    };
+                    tier_checks.push(quote::quote! {
+                        #allow_attr
+                        #[cfg(feature = #feat)]
+                        { #check }
+                    });
+                }
+                (None, true) => {
+                    tier_checks.push(quote::quote! {
+                        #[cfg(target_feature = "relaxed-simd")]
+                        { #check }
+                    });
+                }
+                (None, false) => {
+                    tier_checks.push(check);
+                }
             }
         }
 
         let inner = quote::quote! { #(#tier_checks)* };
         if target_arch.is_some() {
-            let guard = crate::common::dispatch_guard(*target_arch, None);
+            let guard = crate::common::dispatch_guard(*target_arch, None, None);
             dispatch_arms.push(quote::quote! {
                 #guard
                 { #inner }

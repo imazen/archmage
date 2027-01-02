@@ -169,7 +169,7 @@ pub(super) fn refine_slice_error(
     fallback: PowfError,
     mut eval: impl FnMut(f32) -> Result<f32, PowfError>,
 ) -> SliceError<PowfErrorKind> {
-    let remaining = &src[base..];
+    let remaining = src.get(base..).unwrap_or(&[]);
     let chunk = &remaining[..width.min(remaining.len())];
     for (offset, &x) in chunk.iter().enumerate() {
         if let Err(err) = eval(x) {
@@ -185,7 +185,7 @@ pub(super) fn refine_slice_error(
             + fallback
                 .lane_mask
                 .trailing_zeros()
-                .min((chunk.len() - 1) as u32) as usize,
+                .min(chunk.len().saturating_sub(1) as u32) as usize,
     }
 }
 

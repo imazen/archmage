@@ -67,21 +67,14 @@ fn outer_v3(__archmage_token: archmage::X64V3Token, x: f32) -> f32 {
     let _: () = <archmage::X64V3Token>::__ARCHMAGE_ASSERT_TIER_F38B284B;
     unsafe { __arcane_outer_v3(__archmage_token, x) }
 }
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[doc(hidden)]
 #[target_feature(enable = "neon")]
 #[inline]
 fn __arcane_outer_neon(_token: archmage::NeonToken, x: f32) -> f32 {
-    {
-        #[cfg(target_endian = "little")] { inner_neon(_token, x) }
-        #[cfg(not(any(target_endian = "little")))]
-        {
-            let _ = &_token;
-            inner_scalar(archmage::ScalarToken, x)
-        }
-    }
+    inner_neon(_token, x)
 }
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[allow(dead_code)]
 #[inline(always)]
 fn outer_neon(__archmage_token: archmage::NeonToken, x: f32) -> f32 {

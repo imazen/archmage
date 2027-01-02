@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 use archmage::prelude::*;
 
-#[magetypes(define(f32x8), v3, neon, wasm128, scalar)]
+#[attune(_*_t, define(f32x8))]
 fn gain_impl(token: Token, plane: &mut [f32], gain: f32) {
     let factor = f32x8::splat_t(token, gain);
     let (chunks, tail) = f32x8::partition_slice_mut_t(token, plane);
@@ -17,7 +17,7 @@ fn gain_impl(token: Token, plane: &mut [f32], gain: f32) {
 }
 
 pub fn apply_gain(plane: &mut [f32], gain: f32) {
-    incant!(gain_impl(plane, gain), [v3, neon, wasm128, scalar])
+    attuned!(gain_impl(plane, gain))
 }
 
 fn main() {

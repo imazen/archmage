@@ -97,8 +97,9 @@ assert_eq!(data, [1.0; 11]);
 The generic bound selects available operations; monomorphization resolves the
 backend statically. The generated caller supplies the target features, and
 inlining keeps the loop in that region. A generic helper is not inherently an
-indirect call. Native V4 currently has a different supported shape set; this
-8-lane example uses the default portable tiers (V3, NEON, WASM, and scalar).
+indirect call. Native V4 supports 128-, 256-, and 512-bit float and integer
+shapes (delegating narrower ops to V3 with AVX-512VL overrides where faster);
+this 8-lane example uses the default portable tiers (V3, NEON, WASM, and scalar).
 
 `partition_slice_mut_t` returns array chunks and a tail. It does not promise
 32-byte alignment; these loads and stores accept ordinary Rust array alignment.
