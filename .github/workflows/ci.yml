@@ -1061,7 +1061,7 @@ jobs:
       # SDE from the setup-sde action, which hosts the tarballs in its repo.
       # Pinned by commit SHA (= v5.0).
       - name: Setup Intel SDE
-        uses: petarpetrovt/setup-sde@31aa4a8e85e109bef00f1d838613fcc6ec421271 # v5.0
+        uses: petarpetrovt/setup-sde@88f87005bd9adf38850e3393f7cd7484f88c1859 # v7.0
         with:
           sdeVersion: 10.8.0
 
